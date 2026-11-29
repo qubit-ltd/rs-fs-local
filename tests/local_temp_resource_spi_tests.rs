@@ -835,10 +835,16 @@ fn test_host_and_rooted_temp_persist_install_faults_retain_retry_ownership() {
                 host_path_to_logical(&target_native).expect("absolute Host target")
             };
             let parent_native = root.path().join("created-parent");
+            let temp_parent = if rooted {
+                Path::parse("/").expect("Rooted filesystem root")
+            } else {
+                host_path_to_logical(root.path()).expect("absolute Host temp parent")
+            };
 
             if directory {
+                let options = TempDirectoryOptions::default().with_parent(Some(temp_parent.clone()));
                 let mut temporary = filesystem
-                    .create_temp_directory(TempDirectoryOptions::default())
+                    .create_temp_directory(options)
                     .expect("temporary directory should open");
                 assert_persist_fault_and_retry!(
                     temporary,
@@ -851,7 +857,7 @@ fn test_host_and_rooted_temp_persist_install_faults_retain_retry_ownership() {
                 );
             } else {
                 let mut temporary = filesystem
-                    .create_temp_file(TempFileOptions::default())
+                    .create_temp_file(TempFileOptions::default().with_parent(Some(temp_parent)))
                     .expect("temporary file should open");
                 assert_persist_fault_and_retry!(
                     temporary,
