@@ -11,10 +11,12 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::path::Path as NativePath;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use qubit_fs::FileSystem;
 use qubit_fs::copy::CopyFailureState;
 use qubit_fs::copy::CopyOptions;
+use qubit_fs::copy::CopyStats;
 use qubit_fs::copy::MetadataPreservePolicy;
 use qubit_fs::directory::CreateDirectoryOptions;
 use qubit_fs::directory::DeleteOptions;
@@ -691,6 +693,43 @@ fn test_copy_failure_maps_recursive_failed_child_paths() {
                 .expect("target tree should be readable")
                 .count()
         );
+    });
+}
+
+/// A copy deadline after creating a missing parent remains partially applied
+/// even though the destination itself was never published.
+#[test]
+fn test_copy_failure_maps_created_parent_without_published_target() {
+    const TEST_NAME: &str = "test_copy_failure_maps_created_parent_without_published_target";
+    run_in_test_fault_process(TEST_NAME, "host-copy-parent-after-first-create", || {
+        let directory = tempfile::tempdir().expect("copy fixture directory must be created");
+        let source = directory.path().join("source");
+        let parent = directory.path().join("new-parent");
+        let target = parent.join("child").join("target");
+        std::fs::write(&source, b"payload").expect("copy source must be written");
+        let source_logical = host_path_to_logical(&source).expect("source path must convert to logical path");
+        let target_logical = host_path_to_logical(&target).expect("target path must convert to logical path");
+
+        let failure = LocalFileSystems::host(LocalResourcePolicy::unbounded())
+            .expect("host filesystem must be created")
+            .copy(
+                &source_logical,
+                &target_logical,
+                CopyOptions::file()
+                    .with_create_parent(true)
+                    .with_deadline(Some(Duration::from_secs(60))),
+            )
+            .expect_err("parent creation deadline must fail the copy");
+
+        assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
+        assert_eq!(Some(FsEffectState::PartiallyApplied), failure.error().effect_state());
+        assert_eq!(Some(&source_logical), failure.error().path());
+        assert_eq!(Some(&target_logical), failure.error().target());
+        assert_eq!(CopyStats::default(), *failure.partial_stats());
+        assert!(parent.is_dir(), "the first parent component was created");
+        assert!(!parent.join("child").exists(), "later parent components remain absent");
+        assert!(!target.exists(), "the requested destination was never published");
+        assert!(source.exists(), "the source remains intact");
     });
 }
 
