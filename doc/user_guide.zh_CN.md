@@ -282,16 +282,17 @@ listing 深度是裁剪边界，不是完整性检查：请求根深度为零，
 
 除非构造时传入带有限上限的 cleanup control，否则临时清理初始没有专用上限（`None`，即无界）。registry
 provider 自带的 control 初始为 `None`，可随时调整其共享配置。control 的 clone 共享同一配置，因此关联目录会共同受影响。
-新建临时目录时会快照当前上限。只要 session 仍持有成功创建的目录，adapter 就会在
-`persist`、`keep`、显式 `cleanup` 和 `Drop` 前重新读取 control 并更新 native 目录上限。
-更新 control 会影响之后刷新上限的 adapter 操作；不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新
-读取共享 control。`None` 表示 native cleanup 无界。这些限制与普通递归删除预算互相独立。
+新建临时目录时会快照当前上限。普通 session 只要仍持有成功创建的目录，adapter 就会在每次
+`persist`、`keep`、显式 `cleanup` 和 `Drop` 前刷新 control 并更新 native 目录上限。更新 control
+不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新读取共享 control。`None` 表示
+native cleanup 无界。这些限制与普通递归删除预算互相独立。
 
-如果 native 目录创建失败，恢复会遵循 native 保留 entry 的恢复逻辑。该恢复 owner 没有关联 adapter cleanup control，
-因此 adapter 的恢复清理不会刷新预算。另一种情况是 native 创建成功，但 adapter 无法投影生成目录的路径，且仍持有
-`LocalTempDirectory`：目录保留创建时的清理上限快照，cleanup-only 恢复 session 则保留共享 control。每次显式调用恢复
-session 的 `cleanup`，都会在 native 清理尝试前刷新最新上限。丢弃该恢复 session 时，也会在 native owner 执行一次
-尽力而为的 `Drop` 清理前再刷新一次。两种刷新都不会中断正在执行的尝试，也不会改变 native 内部重试。
+恢复 session 有两种不同情况。如果 native 目录创建失败，恢复遵循 native 保留 entry 的逻辑；该 owner
+没有 adapter cleanup control，因此保留 entry 恢复不会刷新 adapter 预算。如果 native 创建成功，但 adapter
+无法投影生成目录的路径，cleanup-only session 会持有 `LocalTempDirectory` 和共享 control。此时 `persist`、
+`keep` 会直接返回 `InvalidState`，不会刷新上限；只有显式 `cleanup` 会在 native 清理尝试前刷新一次，
+丢弃 session 时则会在 native owner 尽力而为的 `Drop` 清理前刷新一次。两次刷新都不会中断正在执行的尝试，
+也不会改变 native 内部重试。
 
 通过 registry 使用时，provider 自带的 control 初始为 `None`，可通过共享 control 调整。每个 provider 实例
 固定为 Host 或 Rooted authority mode，且其所有 resolution 都使用该模式。provider clone 共享 control；独立构造的
@@ -526,11 +527,12 @@ options、非空的 `FileSystemConfig` metadata 和 credentials。识别 `file:`
 结构后，provider 会先检查 options、metadata 和 credentials，再解码 provider 专属 URI path。
 编码后的分隔符和 NUL 字节会被拒绝，避免它们改变逻辑层级。
 
-对于非 `file` scheme，provider 返回 `Unsupported`，错误 kind 为
-`UnsupportedOperation`。使用 `FallbackPolicy::OnAbsence` 的 registry 可以继续尝试下一个
-provider。scheme 已经是 `file` 后，远程 authority、query、options、credentials 或非法路径
-等配置错误仍然是终止错误；`OnAbsence` 不会跳过这些错误。rooted authority 无法打开时也会
-以终止性的 initialization failure 结束。
+错误类别取决于失败发生的阶段。非 `file` scheme 返回 `Unsupported`（错误 kind 为
+`UnsupportedOperation`），因此使用 `FallbackPolicy::OnAbsence` 的 provider chain 可以继续尝试下一个
+provider。识别为 `file` 后，URI 结构错误、远程 authority、query、options、credentials 或非法路径属于
+invalid-configuration；`OnAbsence` 不会跳过这些失败。打开或组装选中的 filesystem，以及组装 resolution
+失败，属于 initialization failure。`LocalFileSystemProvider::rooted` 和 `rooted_with_descriptor` 会在构造时
+打开 rooted 原生 authority，并直接返回 `FsError`；若构造失败，就没有 provider 可注册或供后续 fallback 尝试。
 
 Windows Host provider 的 `file:` URI 必须带绝对盘符路径，例如
 `file:///C:/reports/summary.csv`；`file:///tmp/data` 等无盘符路径属于非法 Host 配置。

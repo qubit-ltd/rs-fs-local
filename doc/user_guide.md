@@ -306,15 +306,20 @@ cleanup retries do not reread the shared control. `None` selects unbounded
 native cleanup. These limits are independent of ordinary recursive delete
 budgets.
 
-If native directory creation fails, recovery follows the native retained-entry
-recovery logic. That recovery owner has no adapter cleanup control, so adapter
-recovery cleanup does not refresh a budget. By contrast, if native creation
-succeeds but path projection fails while the adapter still owns the resulting
-`LocalTempDirectory`, the directory has its creation-time cleanup snapshot and
-the cleanup-only recovery session retains the shared control. Each explicit
-recovery `cleanup` refreshes the latest limits before its native cleanup
-attempt. Dropping that recovery session refreshes once more before the native
-owner's best-effort `Drop` cleanup attempt. Neither refresh interrupts an
+A normal temporary-directory session that still owns its successfully created
+directory refreshes the shared control immediately before each `persist`,
+`keep`, explicit `cleanup`, and `Drop`. A control update affects those later
+adapter calls, but does not interrupt an operation already using its native
+snapshot or change native internal cleanup retries.
+
+Two recovery cases have different refresh behavior. If native directory
+creation fails, recovery follows native retained-entry logic; that owner has no
+adapter cleanup control, so retained-entry recovery does not refresh the
+adapter budget. If native creation succeeds but path projection fails, the
+resulting `LocalTempDirectory` is held by a cleanup-only session. Its explicit
+`persist` and `keep` requests return `InvalidState` without refreshing limits;
+explicit `cleanup` refreshes immediately before its native attempt, and `Drop`
+refreshes once before best-effort cleanup. Neither refresh interrupts an
 attempt already underway or changes native internal retries.
 
 For registry use, provider construction starts with unbounded temporary
@@ -622,12 +627,16 @@ scheme and parsing URI structure, it checks options, metadata, and credentials
 before decoding the provider-specific URI path. Encoded separators and NUL
 bytes are rejected so they cannot alter the logical hierarchy.
 
-For a non-`file` scheme, the provider returns `Unsupported` with an
-`UnsupportedOperation` error. A registry using `FallbackPolicy::OnAbsence` may
-continue to another provider. Once the scheme is `file`, configuration errors
-such as a remote authority, query, options, credentials, or an invalid path
-remain terminal; `OnAbsence` does not skip them. Failure to open a rooted
-authority is also terminal initialization failure.
+Errors follow the stage that rejects the request. A non-`file` scheme returns
+`Unsupported` with an `UnsupportedOperation` error, so a provider chain using
+`FallbackPolicy::OnAbsence` may continue. After the scheme is recognized as
+`file`, malformed URI structure and invalid configuration or path input return
+an invalid-configuration failure; `OnAbsence` does not skip these failures.
+Failure to open or assemble the selected filesystem, or to assemble its
+resolution, is an initialization failure. `LocalFileSystemProvider::rooted`
+and `rooted_with_descriptor` open the rooted native authority during
+construction and return `FsError` directly. If that construction fails, no
+provider exists to register or consider for fallback.
 
 For a Windows Host provider, a `file:` URI must carry an absolute drive path,
 for example `file:///C:/reports/summary.csv`; drive-less paths such as

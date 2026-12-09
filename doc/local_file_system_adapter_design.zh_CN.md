@@ -465,18 +465,18 @@ Rooted 门面时，可将 control
 临时目录 cleanup 使用 native 层独立于普通 `delete_file`/`delete_directory` 的上限。
 `LocalTempCleanupControl` 的 clone 共享配置，关联的 adapter 目录也共用该 control；`None` 表示
 native cleanup 无界。构造时未提供 cleanup control 就不设置专用清理上限；提供 control 时，其共享配置可调整。
-adapter 创建临时目录时会快照当前上限。只要 session 仍持有成功创建的目录，就会在
-`persist`、`keep`、显式 `cleanup` 和 `Drop` 前刷新上限。因此更新 control 会影响之后执行的刷新操作；不会中断
-已经使用 native 快照的操作，native 内部清理重试也不会重新读取共享 control。显式 cleanup 失败后，只要源所有权仍可确认，就能在调整 control 后
+adapter 创建临时目录时会快照当前上限。普通 session 只要仍持有成功创建的目录，就会在每次
+`persist`、`keep`、显式 `cleanup` 和 `Drop` 前刷新上限。更新 control 不会中断已经使用 native 快照的操作，
+native 内部清理重试也不会重新读取共享 control。显式 cleanup 失败后，只要源所有权仍可确认，就能在调整 control 后
 保留同一句柄重试。若源所有权已不确定，调整预算不能恢复 cleanup 权限。native `Drop` cleanup
 属于尽力而为，最多再尝试一次；它不保证清理成功，也不保证此前显式尝试与 Drop 共用一个总预算。
 详见[中文版用户指南的临时目录清理预算](user_guide.zh_CN.md#临时目录清理预算)。
 
-如果 native 目录创建失败，恢复会遵循 native 保留 entry 的恢复逻辑。该 owner 没有关联 adapter cleanup control，
-所以 adapter 的恢复清理不会刷新预算。另一种情况是 native 创建成功，但 adapter 无法投影生成目录的路径，且仍持有
-`LocalTempDirectory`：目录带有创建时的清理上限快照，cleanup-only 恢复 session 则保留共享 control。每次显式调用恢复
-session 的 `cleanup`，都会在 native 清理尝试前刷新最新上限。丢弃该恢复 session 时，会在 native owner 执行一次
-尽力而为的 `Drop` 清理前刷新一次。两种刷新都不会中断正在执行的尝试，也不会改变 native 内部重试。
+恢复有两种不同情况。若 native 目录创建失败，恢复会遵循 native 保留 entry 的逻辑；该 owner 没有关联 adapter
+cleanup control，因此保留 entry 恢复不会刷新 adapter 预算。若 native 创建成功但 adapter 无法投影生成目录的路径，
+cleanup-only session 会持有生成的 `LocalTempDirectory` 和共享 control。此时 `persist`、`keep` 会返回
+`InvalidState`，不会刷新上限。显式 `cleanup` 会在 native 清理尝试前刷新一次；丢弃 session 时，会在 native owner
+尽力而为的 `Drop` 清理前刷新一次。两次刷新都不会中断正在执行的尝试，也不会改变 native 内部重试。
 
 listing 到达所选深度后会正常结束，该 EOF 不表示更深层级也已完整扫描。
 
