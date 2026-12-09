@@ -351,23 +351,29 @@ Temporary-directory cleanup has native limits separate from ordinary
 its clones and associated adapter directories; `None` means unbounded native
 cleanup. Construction without a cleanup control starts without cleanup-specific
 limits. When a control is supplied, its shared setting is adjustable. New
-temporary directories receive a snapshot of the current limits at creation; the
-adapter refreshes them again before `persist`, `keep`, explicit
-`cleanup`, and `Drop`. A control update therefore affects subsequent adapter
-operations that refresh those limits; it does not
-interrupt an operation already using its native snapshot, and native internal
-cleanup retries do not reread the shared control. Explicit cleanup failure
-retains the handle for retry after changing the control, provided source
+temporary directories receive a snapshot of the current limits at creation. As
+long as the session owns a successfully created directory, the adapter refreshes
+them before `persist`, `keep`, explicit `cleanup`, and `Drop`. A control update
+therefore affects later adapter operations that refresh those limits; it does
+not interrupt an operation already using its native snapshot, and native
+internal cleanup retries do not reread the shared control. Explicit cleanup
+failure retains the handle for retry after changing the control, provided source
 ownership is still known. A budget change cannot restore cleanup authority
 when source ownership is indeterminate. Native `Drop` cleanup is best effort
 and makes at most one further attempt; it provides neither guaranteed cleanup
 nor one total budget across prior explicit attempts and `Drop`. See the
 [English user-guide cleanup-budget section](user_guide.md#temporary-directory-cleanup-budgets).
 
-If native work has started but directory creation fails, the recovery session
-retains the cleanup limits used for that creation attempt. Each later recovery
-cleanup attempt refreshes from the shared control before using its own native
-snapshot.
+If native directory creation fails, recovery follows the native retained-entry
+recovery logic. That owner has no adapter cleanup control, so adapter recovery
+cleanup does not refresh a budget. By contrast, if native creation succeeds
+but path projection fails while the adapter still owns the resulting
+`LocalTempDirectory`, the directory has its creation-time cleanup snapshot and
+the cleanup-only recovery session retains the shared control. Each explicit
+recovery `cleanup` refreshes the latest limits before its native cleanup
+attempt. Dropping the recovery session refreshes once more before the native
+owner's best-effort `Drop` cleanup attempt. Neither refresh interrupts an
+attempt already underway or changes native internal retries.
 
 Cleanup errors describe the effect of the current call. If cleanup removes an
 Owned source and then fails to release its private sandbox, the error reports

@@ -297,18 +297,25 @@ Temporary cleanup starts without a cleanup-specific ceiling (`None`, or
 unbounded) unless construction supplies a cleanup control with limits. The
 registry provider's control starts at `None`; its shared setting can be changed
 at any time. Clones share one setting across all associated directories. New
-temporary directories receive a snapshot of the
-current limits at creation; the adapter reads the control again before
-`persist`, `keep`, explicit `cleanup`, and `Drop`. A control update affects
-subsequent adapter operations that refresh those limits; it does not interrupt
-an operation already using its native snapshot, and native internal cleanup
-retries do not reread the shared control. `None` selects unbounded native
-cleanup. These limits are independent of ordinary recursive delete budgets.
+temporary directories receive a snapshot of the current limits at creation.
+While the session owns a successfully created directory, the adapter refreshes
+the control before `persist`, `keep`, explicit `cleanup`, and `Drop`. A control
+update affects later adapter operations that refresh those limits; it does not
+interrupt an operation already using its native snapshot, and native internal
+cleanup retries do not reread the shared control. `None` selects unbounded
+native cleanup. These limits are independent of ordinary recursive delete
+budgets.
 
-If directory creation fails after native work starts, its recovery session
-retains the cleanup limits used for that creation attempt. Each later recovery
-cleanup attempt refreshes from the shared control before using its own native
-snapshot.
+If native directory creation fails, recovery follows the native retained-entry
+recovery logic. That recovery owner has no adapter cleanup control, so adapter
+recovery cleanup does not refresh a budget. By contrast, if native creation
+succeeds but path projection fails while the adapter still owns the resulting
+`LocalTempDirectory`, the directory has its creation-time cleanup snapshot and
+the cleanup-only recovery session retains the shared control. Each explicit
+recovery `cleanup` refreshes the latest limits before its native cleanup
+attempt. Dropping that recovery session refreshes once more before the native
+owner's best-effort `Drop` cleanup attempt. Neither refresh interrupts an
+attempt already underway or changes native internal retries.
 
 For registry use, provider construction starts with unbounded temporary
 cleanup, which can be adjusted through its shared control. Each provider
