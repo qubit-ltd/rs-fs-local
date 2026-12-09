@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -508,9 +509,12 @@ fn toml_path(path: &Path) -> String {
         .replace('"', "\\\"")
 }
 
-fn locked_registry_version(root: &Path, package: &str) -> String {
+fn candidate_lock_package(root: &Path, package: &str) -> serde_json::Value {
     let source = fs::read_to_string(root.join("Cargo.lock")).expect("read checked-in lockfile");
     let lock: toml::Value = toml::from_str(&source).expect("parse checked-in lockfile");
+    let lock: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&lock).expect("serialize candidate lockfile"))
+            .expect("parse candidate lockfile identity");
     lock["package"]
         .as_array()
         .expect("lockfile package list")
@@ -521,9 +525,92 @@ fn locked_registry_version(root: &Path, package: &str) -> String {
                     .as_str()
                     .is_some_and(|source| source.starts_with("registry+"))
         })
-        .and_then(|entry| entry["version"].as_str())
+        .cloned()
         .unwrap_or_else(|| panic!("Cargo.lock has no registry package {package}"))
-        .to_owned()
+}
+
+fn copy_candidate_lockfile(root: &Path, workspace: &Path, manifest: &toml::Value) {
+    fs::copy(root.join("Cargo.lock"), workspace.join("Cargo.lock")).expect("seed profile with candidate lockfile");
+    let lock_path = workspace.join("Cargo.lock");
+    let source = fs::read_to_string(&lock_path).expect("read seeded candidate lockfile");
+    let mut lock: toml::Value = toml::from_str(&source).expect("parse seeded candidate lockfile");
+    let dependencies = manifest["dependencies"]
+        .as_table()
+        .expect("profile dependency table")
+        .keys()
+        .map(|name| toml::Value::String(name.replace('_', "-")))
+        .collect();
+    let packages = lock["package"].as_array_mut().expect("lock package list");
+    packages.push(toml::Value::Table(toml::map::Map::from_iter([
+        ("name".into(), manifest["package"]["name"].clone()),
+        ("version".into(), manifest["package"]["version"].clone()),
+        ("dependencies".into(), toml::Value::Array(dependencies)),
+    ])));
+    packages.sort_by(|left, right| {
+        left["name"]
+            .as_str()
+            .cmp(&right["name"].as_str())
+            .then_with(|| left["version"].as_str().cmp(&right["version"].as_str()))
+    });
+    fs::write(lock_path, toml::to_string(&lock).expect("serialize profile lockfile"))
+        .expect("write candidate lock with profile root edges");
+}
+
+fn candidate_lock_identities(root: &Path) -> HashSet<(String, String, Option<String>)> {
+    let source = fs::read_to_string(root.join("Cargo.lock")).expect("read checked-in lockfile");
+    let lock: toml::Value = toml::from_str(&source).expect("parse checked-in lockfile");
+    lock["package"]
+        .as_array()
+        .expect("lockfile package list")
+        .iter()
+        .map(|package| {
+            (
+                package["name"].as_str().expect("locked package name").to_owned(),
+                package["version"].as_str().expect("locked package version").to_owned(),
+                package.get("source").and_then(toml::Value::as_str).map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+fn validate_candidate_lock_graph(
+    root: &Path,
+    graph: &serde_json::Value,
+    profile: ExampleProfile,
+    io_candidate_root: Option<&Path>,
+    spi_candidate_root: Option<&Path>,
+) {
+    let expected = candidate_lock_identities(root);
+    let packages = graph["packages"].as_array().expect("metadata package list");
+    let normalized_count = packages.len();
+    for package in packages {
+        let name = package["name"].as_str().expect("resolved package name");
+        if name.starts_with("local-documentation-")
+            || (name == "qubit-io" && io_candidate_root.is_some())
+            || (name == "qubit-spi" && spi_candidate_root.is_some())
+        {
+            continue;
+        }
+        let identity = (
+            package["name"].as_str().expect("resolved package name").to_owned(),
+            package["version"]
+                .as_str()
+                .expect("resolved package version")
+                .to_owned(),
+            package
+                .get("source")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        );
+        assert!(
+            expected.contains(&identity),
+            "{profile:?} normalized graph package identity {identity:?} is absent from candidate Cargo.lock"
+        );
+    }
+    let seed_count = expected.len() + 1;
+    eprintln!(
+        "documentation lock {profile:?}: seed_packages={seed_count} normalized_packages={normalized_count} identities=verified"
+    );
 }
 
 fn candidate_source_root(variable: &str) -> Option<PathBuf> {
@@ -533,29 +620,6 @@ fn candidate_source_root(variable: &str) -> Option<PathBuf> {
             .expect("candidate manifest has a parent")
             .to_path_buf()
     })
-}
-
-fn pin_profile_package(root: &Path, workspace: &Path, package: &str, version: &str) {
-    let output = Command::new(env!("CARGO"))
-        .args(["update", "--package", package, "--precise", version])
-        .current_dir(workspace)
-        .env("CARGO_TARGET_DIR", root.join("target/documentation-examples"))
-        .output()
-        .expect("pin profile dependency to checked-in lock version");
-    assert!(
-        output.status.success(),
-        "could not pin {package} to {version}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn package_version(manifest: &Path) -> String {
-    let source = fs::read_to_string(manifest).expect("read candidate package manifest");
-    let parsed: toml::Value = toml::from_str(&source).expect("parse candidate package manifest");
-    parsed["package"]["version"]
-        .as_str()
-        .expect("candidate package version")
-        .to_owned()
 }
 
 fn candidate_sha(repository: &Path) -> String {
@@ -745,27 +809,13 @@ fn test_readme_and_user_guide_examples_compile() {
     // selected; otherwise keep the versions from the checked-in lockfile.
     let io_candidate_root = candidate_source_root("QUBIT_IO_CANDIDATE_MANIFEST");
     let spi_candidate_root = candidate_source_root("QUBIT_SPI_CANDIDATE_MANIFEST");
-    let locked_io_version = locked_registry_version(root, "qubit-io");
-    let locked_spi_version = locked_registry_version(root, "qubit-spi");
-    let mut patches = Vec::new();
-    let mut candidate_sources = vec![
-        ("qubit-fs", sibling_root.join("rs-fs")),
-        ("qubit-local-files", candidate_root.clone()),
-        ("qubit-fs-registry", sibling_root.join("rs-fs-registry")),
-    ];
-    if let Some(path) = &io_candidate_root {
-        candidate_sources.push(("qubit-io", path.clone()));
-    }
-    if let Some(path) = &spi_candidate_root {
-        candidate_sources.push(("qubit-spi", path.clone()));
-    }
-    for (package, path) in candidate_sources {
-        patches.push(format!("{package} = {{ path = \"{}\" }}", toml_path(&path)));
-    }
     let spi = if spi_candidate_root.is_some() {
         dependency_spec(root, &package["dependencies"]["qubit-spi"])
     } else {
-        format!("{{ version = \"={locked_spi_version}\" }}")
+        format!(
+            "{{ version = \"{}\" }}",
+            package["dependencies"]["qubit-spi"]["version"].as_str().unwrap()
+        )
     };
     let documents = [
         "README.md",
@@ -796,6 +846,25 @@ fn test_readme_and_user_guide_examples_compile() {
         ExampleProfile::Registry,
         ExampleProfile::Selection,
     ] {
+        let mut patches = Vec::new();
+        let mut candidate_sources = vec![
+            ("qubit-fs", sibling_root.join("rs-fs")),
+            ("qubit-local-files", candidate_root.clone()),
+        ];
+        if !profile.is_direct() {
+            candidate_sources.push(("qubit-fs-registry", sibling_root.join("rs-fs-registry")));
+        }
+        if let Some(path) = &io_candidate_root {
+            candidate_sources.push(("qubit-io", path.clone()));
+        }
+        if !profile.is_direct()
+            && let Some(path) = &spi_candidate_root
+        {
+            candidate_sources.push(("qubit-spi", path.clone()));
+        }
+        for (package, path) in candidate_sources {
+            patches.push(format!("{package} = {{ path = \"{}\" }}", toml_path(&path)));
+        }
         let workspace = tempfile::tempdir().expect("isolated profile example crate");
         for (relative, contents) in example_workspace_sentinels() {
             let path = workspace.path().join(relative);
@@ -862,18 +931,26 @@ fn test_readme_and_user_guide_examples_compile() {
             "direct dependencies for {profile:?}"
         );
 
-        let lock = Command::new(env!("CARGO"))
-            .arg("generate-lockfile")
+        copy_candidate_lockfile(root, workspace.path(), &parsed_manifest);
+        let normalized = Command::new(env!("CARGO"))
+            .args(["metadata", "--offline", "--format-version", "1"])
             .current_dir(workspace.path())
             .output()
-            .expect("generate candidate profile lockfile");
-        assert!(lock.status.success(), "{}", String::from_utf8_lossy(&lock.stderr));
-        if io_candidate_root.is_none() {
-            pin_profile_package(root, workspace.path(), "qubit-io", &locked_io_version);
-        }
-        if !profile.is_direct() && spi_candidate_root.is_none() {
-            pin_profile_package(root, workspace.path(), "qubit-spi", &locked_spi_version);
-        }
+            .expect("normalize profile lock from candidate dependency choices offline");
+        assert!(
+            normalized.status.success(),
+            "{profile:?} profile lock normalization failed: {}",
+            String::from_utf8_lossy(&normalized.stderr)
+        );
+        let normalized_graph: serde_json::Value =
+            serde_json::from_slice(&normalized.stdout).expect("parse normalized dependency graph");
+        validate_candidate_lock_graph(
+            root,
+            &normalized_graph,
+            profile,
+            io_candidate_root.as_deref(),
+            spi_candidate_root.as_deref(),
+        );
         let metadata = Command::new(env!("CARGO"))
             .args(["metadata", "--locked", "--format-version", "1"])
             .current_dir(workspace.path())
@@ -881,7 +958,7 @@ fn test_readme_and_user_guide_examples_compile() {
             .expect("resolve locked example dependency graph");
         assert!(
             metadata.status.success(),
-            "{}",
+            "{profile:?} profile locked metadata failed: {}",
             String::from_utf8_lossy(&metadata.stderr)
         );
         let graph: serde_json::Value = serde_json::from_slice(&metadata.stdout).expect("parse dependency graph");
@@ -948,12 +1025,6 @@ fn test_readme_and_user_guide_examples_compile() {
                 expected_path.canonicalize().unwrap(),
                 "{name} candidate manifest"
             );
-            let expected_version = package_version(&expected_path);
-            assert_eq!(
-                resolved["version"].as_str(),
-                Some(expected_version.as_str()),
-                "{name} version"
-            );
         }
         if !profile.is_direct() {
             let registry_manifest = sibling_root.join("rs-fs-registry/Cargo.toml");
@@ -970,12 +1041,6 @@ fn test_readme_and_user_guide_examples_compile() {
                     .unwrap(),
                 registry_manifest.canonicalize().unwrap(),
                 "registry candidate manifest"
-            );
-            let expected_version = package_version(&registry_manifest);
-            assert_eq!(
-                registry["version"].as_str(),
-                Some(expected_version.as_str()),
-                "registry candidate version"
             );
             let registry_node = resolve
                 .as_array()
@@ -1016,8 +1081,16 @@ fn test_readme_and_user_guide_examples_compile() {
             );
         }
         for (name, candidate_root, locked_version) in [
-            ("qubit-io", io_candidate_root.as_ref(), locked_io_version.as_str()),
-            ("qubit-spi", spi_candidate_root.as_ref(), locked_spi_version.as_str()),
+            (
+                "qubit-io",
+                io_candidate_root.as_ref(),
+                candidate_lock_package(root, "qubit-io"),
+            ),
+            (
+                "qubit-spi",
+                spi_candidate_root.as_ref(),
+                candidate_lock_package(root, "qubit-spi"),
+            ),
         ] {
             if name == "qubit-spi" && profile.is_direct() {
                 continue;
@@ -1043,9 +1116,12 @@ fn test_readme_and_user_guide_examples_compile() {
                     "{name} registry source"
                 );
                 assert_eq!(
-                    resolved["version"].as_str(),
-                    Some(locked_version),
-                    "{name} locked version"
+                    resolved["version"], locked_version["version"],
+                    "{name} candidate lock identity version"
+                );
+                assert_eq!(
+                    resolved["source"], locked_version["source"],
+                    "{name} candidate lock identity source"
                 );
             }
         }
@@ -1180,7 +1256,6 @@ fn test_readme_and_user_guide_examples_compile() {
         let status = Command::new(env!("CARGO"))
             .args(["check", "--locked", "--quiet", "--bins"])
             .current_dir(workspace.path())
-            .env("CARGO_TARGET_DIR", root.join("target/documentation-examples"))
             .status()
             .expect("compile document examples");
         assert!(status.success(), "{profile:?} document examples must compile");
@@ -1192,7 +1267,6 @@ fn test_readme_and_user_guide_examples_compile() {
             let status = Command::new(env!("CARGO"))
                 .args(["run", "--locked", "--quiet", "--bin", &binary])
                 .current_dir(workspace.path())
-                .env("CARGO_TARGET_DIR", root.join("target/documentation-examples"))
                 .env("TMPDIR", &temporary_root)
                 .env("TEMP", &temporary_root)
                 .env("TMP", &temporary_root)
@@ -1225,14 +1299,12 @@ fn test_readme_and_user_guide_examples_compile() {
             let compiled = Command::new(env!("CARGO"))
                 .args(["check", "--locked", "--quiet", "--bin", "doc_ownership_failure"])
                 .current_dir(workspace.path())
-                .env("CARGO_TARGET_DIR", root.join("target/documentation-examples"))
                 .status()
                 .expect("compile the failure-path ownership probe");
             assert!(compiled.success(), "ownership failure probe must compile");
             let failed = Command::new(env!("CARGO"))
                 .args(["run", "--locked", "--quiet", "--bin", "doc_ownership_failure"])
                 .current_dir(workspace.path())
-                .env("CARGO_TARGET_DIR", root.join("target/documentation-examples"))
                 .env("TMPDIR", &temporary_root)
                 .env("TEMP", &temporary_root)
                 .env("TMP", &temporary_root)

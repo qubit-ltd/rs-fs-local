@@ -57,13 +57,18 @@ class SourceCiRouteTests(unittest.TestCase):
         selection = harness.split("fn test_readme_and_user_guide_examples_compile()", 1)[1]
         self.assertIn('candidate_source_root("QUBIT_IO_CANDIDATE_MANIFEST")', selection)
         self.assertIn('candidate_source_root("QUBIT_SPI_CANDIDATE_MANIFEST")', selection)
-        self.assertIn('.arg("generate-lockfile")', selection)
+        self.assertIn('args(["metadata", "--offline", "--format-version", "1"])', selection)
         self.assertIn('args(["metadata", "--locked", "--format-version", "1"])', selection)
-        self.assertIn("pin_profile_package(root, workspace.path(), \"qubit-io\"", selection)
+        self.assertIn("validate_candidate_lock_graph(", selection)
+        self.assertIn("&normalized_graph", selection)
+        self.assertNotIn("pin_profile_package", selection)
+        self.assertNotIn("--precise", selection)
+        self.assertIn("copy_candidate_lockfile(root, workspace.path(), &parsed_manifest)", selection)
+        self.assertNotIn('env("CARGO_TARGET_DIR"', selection)
         self.assertIn("validate_candidate_local_files_edge(&graph", selection)
         self.assertIn("candidate_sha(&path)", selection)
         self.assertIn("identities=[{identities}]", selection)
-        source_selection = selection.split("let mut candidate_sources", 1)[1].split("let documents", 1)[0]
+        source_selection = selection.split("let mut candidate_sources", 1)[1].split("let workspace", 1)[0]
         self.assertNotIn("is_file()", source_selection)
         self.assertIn('"qubit-fs-registry"', source_selection)
         self.assertIn('"qubit-local-files"', source_selection)

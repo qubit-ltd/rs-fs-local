@@ -296,13 +296,22 @@ native work starts retain their state and partial statistics.
 The original constructors and registry provider remain unbounded for temporary
 cleanup. Use the separate cleanup control when a temporary tree needs an
 explicit work budget and a recovery path. Clones share one setting across all
-associated directories. New temporary directories receive the current limits
-at creation; the adapter refreshes them again before `persist`, `keep`, explicit
-`cleanup`, and `Drop`. A control update affects
+associated directories. New temporary directories receive a snapshot of the
+current limits at creation; the adapter reads the control again before
+`persist`, `keep`, explicit `cleanup`, and `Drop`. A control update affects
 subsequent adapter operations that refresh those limits; it does not interrupt
 an operation already using its native snapshot, and native internal cleanup
 retries do not reread the shared control. `None` selects unbounded native
 cleanup. These limits are independent of ordinary recursive delete budgets.
+
+For registry use, retain `LocalFileSystemProvider::temp_cleanup_control()` and
+change it to configure cleanup for associated resources, including those from
+later resolutions. That provider control is shared by Host and Rooted
+resolutions and by provider clones. For direct construction,
+pass a control to `LocalFileSystems::host_with_temp_cleanup` or
+`LocalFileSystems::rooted_with_id_and_temp_cleanup`; direct SPI users can call
+`with_temp_cleanup_control` before building the filesystem. Control clones
+share updates, while separately created controls isolate their directories.
 
 <!-- fs-local-example: direct-cleanup -->
 ```rust
@@ -351,10 +360,7 @@ at most one further attempt using the limits currently applied to that native
 handle. Use explicit cleanup when the result matters; neither it nor `Drop`
 provides guaranteed cleanup or one total budget across attempts. Changing a
 budget cannot restore authority for a source whose ownership is indeterminate.
-Use separate controls when independent tasks need isolated budgets. Registry
-users can retain `LocalFileSystemProvider::temp_cleanup_control()`; direct SPI
-users can attach a control with `with_temp_cleanup_control` before building
-the filesystem.
+Use separate controls when independent tasks need isolated budgets.
 
 The adapter preserves native deletion classification: deleting a directory through
 `delete_file` reports `IsDirectory`, and deleting a regular file or final symbolic

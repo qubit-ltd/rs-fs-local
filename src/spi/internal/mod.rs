@@ -8,5 +8,7 @@
 //! Private support types shared by local SPI adapters.
 
 mod listing_options;
+mod local_temp_owner;
 
 pub(super) use listing_options::ListingOptions;
+pub(super) use local_temp_owner::LocalTempOwner;

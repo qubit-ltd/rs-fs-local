@@ -280,11 +280,18 @@ listing 深度是裁剪边界，不是完整性检查：请求根深度为零，
 
 ### 临时目录清理预算
 
-旧构造方法和 registry provider 的临时清理仍为无界。需要限制临时目录树的工作量并保留恢复路径时，
-使用独立 cleanup control。其 clone 共享同一配置，因此关联目录会共同受影响。新建临时目录时会应用
-当前上限；adapter 还会在 `persist`、`keep`、显式 `cleanup` 和 `Drop` 前刷新 native 目录上限。
+旧构造方法和 registry provider 的临时清理默认无界。需要限制临时目录树的工作量并保留恢复路径时，
+使用独立 cleanup control。control 的 clone 共享同一配置，因此关联目录会共同受影响。新建临时目录时会读取
+当前上限；adapter 还会在 `persist`、`keep`、显式 `cleanup` 和 `Drop` 前重新读取 control，并更新 native
+目录上限。
 更新 control 会影响之后刷新上限的 adapter 操作；不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新
 读取共享 control。`None` 表示 native cleanup 无界。这些限制与普通递归删除预算互相独立。
+
+通过 registry 使用时，保留 `LocalFileSystemProvider::temp_cleanup_control()` 返回的 control，可调整关联资源的
+清理预算，包括之后创建的 resolution。同一 provider 的 Host 和 Rooted resolution 以及 provider clone 都共享这份配置。
+直接构造门面时，可把 control 传给 `LocalFileSystems::host_with_temp_cleanup` 或
+`LocalFileSystems::rooted_with_id_and_temp_cleanup`；直接使用 SPI，则在创建 filesystem 前调用
+`with_temp_cleanup_control`。control clone 共享更新；分别创建的 control 可以隔离不同目录的预算。
 
 <!-- fs-local-example: direct-cleanup -->
 ```rust
@@ -330,8 +337,7 @@ root.close()?;
 自动放宽预算。native 目录的 `Drop` cleanup 属于尽力而为，最多再尝试一次，使用的是此前应用到
 该 native 句柄的上限。需要确定结果时应显式 cleanup；显式操作和 Drop 都不保证清理成功，也不
 保证多个尝试共用一个总预算。调整预算不能恢复 source 所有权不确定时的清理权限。需要隔离的任务
-应分别创建 control。registry 用户可以保留 `LocalFileSystemProvider::temp_cleanup_control()`；
-直接使用 SPI 时，应在创建 filesystem 前调用 `with_temp_cleanup_control` 绑定 control。
+应分别创建 control。
 
 writer 和临时会话的打开遵循 `qubit-fs` 0.4 的 `OpenFailure` 契约。如果临时资源创建已开始，
 随后创建失败且清理也失败，open failure 可以保留恢复会话。应保留该会话，先检查显式 cleanup
