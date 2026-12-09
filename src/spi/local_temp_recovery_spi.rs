@@ -126,6 +126,9 @@ impl LocalTempRecoverySpi {
     }
 
     /// Builds a rejected publication error from the current cleanup owner.
+    ///
+    /// # Parameters
+    /// - `operation`: Publication operation to report in the failure.
     fn publication_rejection(&self, operation: FsOperation) -> SpiPersistFailure {
         let state = if self.owner.is_some() {
             PersistFailureState::NotPublishedSourceCleanupRequired
@@ -248,18 +251,10 @@ mod tests {
         let _cleanup_error = recovery
             .cleanup()
             .expect_err("injected sandbox failure keeps recovery responsibility");
-        assert!(
-            recovery.owner.is_some(),
-            "failed cleanup retains the native owner"
-        );
+        assert!(recovery.owner.is_some(), "failed cleanup retains the native owner");
 
         drop(cleanup_fault);
-        recovery
-            .cleanup()
-            .expect("the retained owner retries cleanup");
-        assert!(
-            recovery.owner.is_none(),
-            "successful cleanup releases the native owner"
-        );
+        recovery.cleanup().expect("the retained owner retries cleanup");
+        assert!(recovery.owner.is_none(), "successful cleanup releases the native owner");
     }
 }

@@ -1755,7 +1755,10 @@ mod tests {
                         assert_eq!(Some("local-file"), error.provider());
                         assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
                         assert!(error.to_string().contains("local native path conversion failed"));
-                        assert!(error.source().is_some(), "the original conversion cause remains attached");
+                        assert!(
+                            error.source().is_some(),
+                            "the original conversion cause remains attached"
+                        );
                     }
                 }
                 direct_result
@@ -1902,23 +1905,21 @@ mod tests {
     impl TempResourceSpi for RecoveryRequestProbe {
         fn persist(&mut self, request: PersistRequest<'_>) -> Result<PersistOutcome, SpiPersistFailure> {
             let result = self.inner.persist(request);
-            assert_recovery_request_failure(
-                &result,
-                self.expected_operation,
-                self.expected_state,
+            assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
+            assert_eq!(
+                self.original_target,
+                std::fs::read(&self.expected_target).expect("target remains present")
             );
-            assert_eq!(self.original_target, std::fs::read(&self.expected_target).expect("target remains present"));
             result
         }
 
         fn keep(&mut self) -> Result<PersistOutcome, SpiPersistFailure> {
             let result = self.inner.keep();
-            assert_recovery_request_failure(
-                &result,
-                self.expected_operation,
-                self.expected_state,
+            assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
+            assert_eq!(
+                self.original_target,
+                std::fs::read(&self.expected_target).expect("target remains present")
             );
-            assert_eq!(self.original_target, std::fs::read(&self.expected_target).expect("target remains present"));
             result
         }
 
@@ -1975,7 +1976,11 @@ mod tests {
             } else if cleanup_state == PersistFailureState::NotPublishedSourceReleased {
                 recovery.cleanup().expect("cleanup releases this recovery owner");
             }
-            let operation = if keep { FsOperation::KeepTemp } else { FsOperation::PersistTemp };
+            let operation = if keep {
+                FsOperation::KeepTemp
+            } else {
+                FsOperation::PersistTemp
+            };
             let expected_state = cleanup_state;
             let properties = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded())
                 .expect("local SPI")
@@ -2020,7 +2025,12 @@ mod tests {
         }
 
         fn create_temp_file(&self, _request: CreateTempFileRequest) -> FsResult<OpenedTempFile> {
-            let temp = self.temp.lock().expect("temp probe mutex").take().expect("one temp owner");
+            let temp = self
+                .temp
+                .lock()
+                .expect("temp probe mutex")
+                .take()
+                .expect("one temp owner");
             let info = OpenedFileInfo::new(
                 self.properties.info().id().clone(),
                 Path::parse("/recovery-session").expect("valid logical path"),
@@ -2152,8 +2162,14 @@ mod tests {
     #[test]
     fn test_temp_directory_projection_recovery_drop_refreshes_cleanup_limits() {
         for (tighten, limits) in [
-            (true, LocalTempCleanupResourceLimits::new(0, 16, 4_096, Duration::from_secs(30))),
-            (false, LocalTempCleanupResourceLimits::new(4, 16, 4_096, Duration::from_secs(30))),
+            (
+                true,
+                LocalTempCleanupResourceLimits::new(0, 16, 4_096, Duration::from_secs(30)),
+            ),
+            (
+                false,
+                LocalTempCleanupResourceLimits::new(4, 16, 4_096, Duration::from_secs(30)),
+            ),
         ] {
             let root = tempfile::tempdir().expect("fixture root");
             let initial_max_entries = if tighten { 4 } else { 0 };
