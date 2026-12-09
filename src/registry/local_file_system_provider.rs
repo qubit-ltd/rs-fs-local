@@ -319,9 +319,17 @@ impl ServiceProvider<FileSystemSpec> for LocalFileSystemProvider {
     ///
     /// # Errors
     ///
-    /// Returns an invalid-configuration failure for unsupported configuration
-    /// shapes or an initialization failure when the selected local filesystem
-    /// cannot be opened or assembled.
+    /// Returns `Unsupported` for a non-`file` URI scheme. An
+    /// `OnAbsence` provider chain may continue after that failure. Once the
+    /// scheme is recognized as `file`, malformed URI structure, unsupported
+    /// options or metadata, credentials, and invalid or non-native paths are
+    /// invalid-configuration failures and do not trigger that fallback.
+    /// Failure to open or assemble the selected filesystem, or to assemble
+    /// its resolution, is an initialization failure. A rooted provider's
+    /// native authority is opened by [`Self::rooted`] or
+    /// [`Self::rooted_with_descriptor`] before registration; those constructors
+    /// return `FsError` directly, so a failed construction produces no provider
+    /// for a registry chain to consider.
     fn create_configured(&self, config: &FileSystemConfig) -> Result<FileSystemResolution, ProviderFailure<FsError>> {
         let (path, uri) = Self::decode_config(config)?;
         let scope = match &self.mode {
