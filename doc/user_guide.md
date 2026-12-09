@@ -304,10 +304,12 @@ an operation already using its native snapshot, and native internal cleanup
 retries do not reread the shared control. `None` selects unbounded native
 cleanup. These limits are independent of ordinary recursive delete budgets.
 
-For registry use, retain `LocalFileSystemProvider::temp_cleanup_control()` and
-change it to configure cleanup for associated resources, including those from
-later resolutions. That provider control is shared by Host and Rooted
-resolutions and by provider clones. For direct construction,
+For registry use, provider construction starts with unbounded temporary
+cleanup. Each provider instance is fixed as Host or Rooted, and all its
+resolutions use that authority mode. Retain
+`LocalFileSystemProvider::temp_cleanup_control()` to configure cleanup for its
+associated resources, including those from later resolutions; provider clones
+and control clones share the setting. For direct construction,
 pass a control to `LocalFileSystems::host_with_temp_cleanup` or
 `LocalFileSystems::rooted_with_id_and_temp_cleanup`; direct SPI users can call
 `with_temp_cleanup_control` before building the filesystem. Control clones
@@ -636,10 +638,19 @@ For native `PublicationIncomplete`, the adapter reports
 source. Cause and effect are independent: the effect state describes namespace
 progress, while the mapped error kind follows the native cause when available.
 
-Temporary persistence applies the same separation more precisely. The adapter
-combines native publication (`NotPublished`, `Published`, or `Indeterminate`)
-with source qualification (`Owned`, `CleanupRequired`, `Released`, or
-`Indeterminate`) to produce `PersistFailureState`. In particular:
+Temporary persistence keeps three facts distinct: native publication
+(`NotPublished`, `Published`, or `Indeterminate`), source qualification
+(`Owned`, `CleanupRequired`, `Released`, or `Indeterminate`), and the namespace
+effect of this call. The first two produce `PersistFailureState`; an effect
+provided by native is retained. The design table's effect values are fallback
+semantics only when native provides no effect. For example,
+`test_host_and_rooted_temp_persist_install_faults_retain_retry_ownership`
+injects a destination install failure for Host and Rooted temporary files and
+directories: `creates_parent` leaves the parent directory, the requested
+target remains unpublished, and the original native source remains owned and
+can be retried. The state is `NotPublished`, while the native effect is
+`PartiallyApplied` because creating the parent changed the namespace. In
+particular:
 
 - `NotPublishedSourceIndeterminate` means this call did not publish, but the
   source cannot safely be mutated or deleted; reconcile read-only.

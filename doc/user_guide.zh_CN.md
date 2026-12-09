@@ -287,8 +287,10 @@ listing 深度是裁剪边界，不是完整性检查：请求根深度为零，
 更新 control 会影响之后刷新上限的 adapter 操作；不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新
 读取共享 control。`None` 表示 native cleanup 无界。这些限制与普通递归删除预算互相独立。
 
-通过 registry 使用时，保留 `LocalFileSystemProvider::temp_cleanup_control()` 返回的 control，可调整关联资源的
-清理预算，包括之后创建的 resolution。同一 provider 的 Host 和 Rooted resolution 以及 provider clone 都共享这份配置。
+通过 registry 使用时，provider 构造时的临时清理默认无界。每个 provider 实例固定为 Host 或
+Rooted，且其所有 resolution 都使用该 authority mode。保留
+`LocalFileSystemProvider::temp_cleanup_control()` 返回的 control，可调整其关联资源的清理预算，
+包括之后创建的 resolution；provider clone 和 control clone 共享这份配置。
 直接构造门面时，可把 control 传给 `LocalFileSystems::host_with_temp_cleanup` 或
 `LocalFileSystems::rooted_with_id_and_temp_cleanup`；直接使用 SPI，则在创建 filesystem 前调用
 `with_temp_cleanup_control`。control clone 共享更新；分别创建的 control 可以隔离不同目录的预算。
@@ -542,9 +544,14 @@ native `PublicationIncomplete` 会映射为 `FsEffectState::PartiallyApplied`，
 错误保留为 source。原因与副作用彼此独立：副作用状态描述命名空间进度，映射后的错误类别
 在可用时遵循 native cause。
 
-临时资源持久化进一步细分这两个维度。Adapter 将 native publication（`NotPublished`、
-`Published` 或 `Indeterminate`）与源资格（`Owned`、`CleanupRequired`、`Released`
-或 `Indeterminate`）组合成 `PersistFailureState`。其中：
+临时资源持久化将三项事实分开处理：native publication（`NotPublished`、`Published` 或
+`Indeterminate`）、源资格（`Owned`、`CleanupRequired`、`Released` 或 `Indeterminate`），以及本次
+调用对 namespace 的 effect。前两项组合成 `PersistFailureState`；native 提供的 effect 会被保留。
+设计表中的 effect 仅在 native 没有提供 effect 时作为回退语义。例如，回归测试
+`test_host_and_rooted_temp_persist_install_faults_retain_retry_ownership` 为 Host 和 Rooted 的临时
+文件与目录注入目标安装失败：`creates_parent` 会留下父目录，请求目标仍未发布，原生源仍归调用方
+所有且可重试。该状态为 `NotPublished`，而 native effect 是 `PartiallyApplied`，因为创建父目录
+改变了 namespace。其中：
 
 - `NotPublishedSourceIndeterminate` 表示本次调用没有发布目标，但不能安全变更或删除源，
   只能只读核查；
