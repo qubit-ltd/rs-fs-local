@@ -1,4 +1,4 @@
-../rs-fs	https://github.com/qubit-ltd/rs-fs.git	81c7372c88891ff953b55738cf6db7a98c460ae6
-../rs-fs-registry	https://github.com/qubit-ltd/rs-fs-registry.git	51f3f7685f92c0e43251612a56e6ecc718f1d8bb
-../rs-local-files	https://github.com/qubit-ltd/rs-local-files.git	d1cc782a483fd196908426bcafc5eed94ba0f975
+../rs-fs	https://github.com/qubit-ltd/rs-fs.git	723a5427148b033588894c1ed0945db0fc1cbf02
+../rs-fs-registry	https://github.com/qubit-ltd/rs-fs-registry.git	255d11d9d709de80a6d2ceaf3310ae481c708ff0
+../rs-local-files	https://github.com/qubit-ltd/rs-local-files.git	f551678389295c414e8b0c183f2ed32a81c50a11
 ../rs-fs-testkit	https://github.com/qubit-ltd/rs-fs-testkit.git	2b067042b2fcd4d979965b2cba04caacfe79b7c6
