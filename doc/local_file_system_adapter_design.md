@@ -286,7 +286,9 @@ LocalTempFile / LocalTempDirectory → temp session adapter
 The public resource remains bound to its originating `FileSystem`. Rooted
 persist, cleanup, and child operations retain the original root authority.
 Persist failure mapping uses both native axes; the effect column describes the
-current target publication attempt rather than all historical publication:
+current target publication attempt rather than all historical publication.
+The `FsEffectState` values in this table are fallback semantics when the
+native failure provides no effect state:
 
 | Native publication | Native source | `qubit-fs` state | `FsEffectState` |
 | --- | --- | --- | --- |
@@ -299,6 +301,12 @@ current target publication attempt rather than all historical publication:
 | `Published` | `Indeterminate` | `PublishedSourceIndeterminate` | `Applied` |
 | `Indeterminate` | any | `Indeterminate` | `Indeterminate` |
 | `Published` | `Owned` | invariant violation; `Indeterminate` | `Indeterminate` |
+
+Do not infer `Unchanged` from an unpublished target when the operation has
+other namespace effects. For example, the copy deadline regression
+`test_copy_failure_maps_created_parent_without_published_target` verifies that
+the first parent component remains, the requested target is not published, and
+the effect is `PartiallyApplied`.
 
 The adapter restores the retained native resource before constructing the
 portable error. At the direct adapter boundary, a rejected invalid retry has an
@@ -315,6 +323,14 @@ but publication is known, the adapter uses the corresponding
 source-indeterminate state and preserves the known target effect. Future unknown
 variants and the invalid `Published` + `Owned` combination fall back
 conservatively to `Indeterminate`.
+
+For registry users, `LocalFileSystemProvider::temp_cleanup_control()` returns
+the shared control used by that provider's Host or Rooted resolutions. Provider
+clones and clones of the returned control share the same setting; separately
+constructed controls are isolated. Direct Host and Rooted facades can receive a
+control through `LocalFileSystems::host_with_temp_cleanup` or
+`LocalFileSystems::rooted_with_id_and_temp_cleanup`; direct SPI construction
+uses `with_temp_cleanup_control` before building the `FileSystem`.
 
 Temporary-directory cleanup has native limits separate from ordinary
 `delete_file`/`delete_directory` budgets. `LocalTempCleanupControl` is shared by
