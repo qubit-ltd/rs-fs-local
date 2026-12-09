@@ -7,6 +7,7 @@
 // =============================================================================
 //! Regression coverage for temporary-resource SPI recovery.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::path::Path as NativePath;
@@ -203,9 +204,41 @@ fn test_partial_temp_creation_recovery_survives_cleanup_retry() {
             .expect("partial native resource ownership is retained");
         let mut recovery = recovery;
         drop(_create_fault);
+        let retained_entries: BTreeSet<_> = std::fs::read_dir(root.path())
+            .expect("fixture root should be readable before cleanup retry")
+            .map(|entry| {
+                entry
+                    .expect("fixture entry should be readable before cleanup retry")
+                    .file_name()
+            })
+            .collect();
+        let sentinel = OsStr::new("external-sentinel");
+        assert!(
+            retained_entries.contains(sentinel),
+            "external sentinel should remain before cleanup retry"
+        );
+        assert!(
+            retained_entries.iter().any(|entry| entry != sentinel),
+            "at least one partial resource entry should remain before cleanup retry"
+        );
         recovery
             .cleanup()
             .expect("explicit cleanup retry should succeed after the injected creation cleanup failure");
+        let remaining_entries: BTreeSet<_> = std::fs::read_dir(root.path())
+            .expect("fixture root should be readable after cleanup retry")
+            .map(|entry| {
+                entry
+                    .expect("fixture entry should be readable after cleanup retry")
+                    .file_name()
+            })
+            .collect();
+        assert_eq!(
+            [sentinel.to_os_string()]
+                .into_iter()
+                .collect::<BTreeSet<_>>(),
+            remaining_entries,
+            "cleanup retry should remove every partial resource entry"
+        );
         assert_eq!(
             b"preserve".as_slice(),
             std::fs::read(root.path().join("external-sentinel")).expect("external resource remains")
