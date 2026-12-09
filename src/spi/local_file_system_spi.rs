@@ -1709,6 +1709,7 @@ mod tests {
     use qubit_fs::spi::CreateTempDirectoryRequest;
     use qubit_fs::spi::CreateTempFileRequest;
     use qubit_fs::spi::FileSystemSpi;
+    use qubit_fs::spi::ListRequest;
     use qubit_fs::spi::OpenedTempDirectory;
     use qubit_fs::spi::OpenedTempFile;
     use qubit_fs::spi::ProviderOperation;
@@ -1752,7 +1753,34 @@ mod tests {
     /// A namespace request reaches the SPI and is rejected without a path.
     #[test]
     fn test_list_namespace_option_rejection_retains_request_context() {
-        let spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
+        struct DirectListErrorProbe(LocalFileSystemSpi);
+
+        impl FileSystemSpi for DirectListErrorProbe {
+            fn properties(&self) -> ProviderProperties {
+                self.0.properties()
+            }
+
+            fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
+                self.0.stat(request)
+            }
+
+            fn list(&self, request: ListRequest<'_>) -> FsResult<qubit_fs::spi::OpenedDirectoryStream> {
+                let direct_result = self.0.list(request);
+                if let Err(error) = &direct_result {
+                    assert_eq!(FsErrorKind::InvalidOptions, error.kind());
+                    assert_eq!(FsOperation::List, error.operation());
+                    assert_eq!(None, error.path());
+                    assert_eq!(Some("local-file"), error.provider());
+                    assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
+                    assert!(error.to_string().contains("requires a directory path"));
+                    assert!(error.source().is_none());
+                }
+                direct_result
+            }
+        }
+
+        let inner = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
+        let spi = DirectListErrorProbe(inner);
         let scope = ListScope::Namespace;
         let filesystem = FileSystem::from_spi(spi).expect("facade");
         let error = filesystem
