@@ -59,7 +59,7 @@ qubit-io = "^0.19"
 qubit-local-files = { version = "^0.6", path = "../rs-local-files" }
 qubit-fs = { version = "^0.4", path = "../rs-fs", default-features = false }
 qubit-fs-registry = { version = "^0.8", path = "../rs-fs-registry", optional = true }
-qubit-redact = { version = "^0.10", optional = true }
+qubit-redact = { version = "^0.11", optional = true }
 
 [features]
 default = []

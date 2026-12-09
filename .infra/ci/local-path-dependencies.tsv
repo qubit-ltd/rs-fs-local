@@ -1,5 +1,6 @@
-../rs-fs	https://github.com/qubit-ltd/rs-fs.git	281096d55bdf7c6b3e3ea06f3c76556bea872d37
-../rs-fs-registry	https://github.com/qubit-ltd/rs-fs-registry.git	85968bddc6938de1ca33b709a47bb5e0d2f693e6
-../rs-fs-testkit	https://github.com/qubit-ltd/rs-fs-testkit.git	29cf8537c9c4245a696f08740e3ddf0c82e01744
-../rs-local-files	https://github.com/qubit-ltd/rs-local-files.git	d8aa9ad4870b2b12373803a6aad372d0f9ec4ef8
-../rs-operation	https://github.com/qubit-ltd/rs-operation.git	c9c4f9c5ded948d250cd930b45a8ae93263e5be0
+package_dir	remote_url	commit	version	actual_features
+../rs-fs	https://github.com/qubit-ltd/rs-fs.git	be3d2a76f68e8748bea8242c4e9c1ae9f5ea4b71	0.4.0	root-minimal=[];root-registry=[];fuzz=[default]
+../rs-fs-registry	https://github.com/qubit-ltd/rs-fs-registry.git	85968bddc6938de1ca33b709a47bb5e0d2f693e6	0.8.3	root-minimal=absent;root-registry=[default,inventory];fuzz=[default,inventory]
+../rs-local-files	https://github.com/qubit-ltd/rs-local-files.git	4bd4b584b975b87bcbe3a29f22b8f40476f4b667	0.6.0	root-minimal=[default,test-support];root-registry=[default,test-support];fuzz=[default]
+../rs-fs-testkit	https://github.com/qubit-ltd/rs-fs-testkit.git	29cf8537c9c4245a696f08740e3ddf0c82e01744	0.9.3	root-minimal=[default];root-registry=[default];fuzz=absent
+../rs-operation	https://github.com/qubit-ltd/rs-operation.git	c9c4f9c5ded948d250cd930b45a8ae93263e5be0	0.3.2	root-minimal=[default];root-registry=[default];fuzz=[default];registry-instance@0.3.2=[default]
