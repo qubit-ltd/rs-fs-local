@@ -7,6 +7,8 @@
 // =============================================================================
 //! Host and Rooted synchronous SPI delegated to `qubit-local-files`.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::num::NonZeroUsize;
 use std::path::Path as NativePath;
 use std::path::PathBuf;
@@ -81,6 +83,11 @@ use crate::LocalTempCleanupResourceLimits;
 use crate::constants::FILE_SCHEME;
 use crate::constants::LOCAL_PROVIDER_ID;
 use crate::path::local_path_mapper;
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_TEMP_PROJECTION: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Host or Rooted implementation of the synchronous local filesystem SPI.
 ///
@@ -240,6 +247,39 @@ mod native_option_call_recording {
 }
 
 impl LocalFileSystemSpi {
+    /// Projects a generated path, with an internal one-shot failure seam.
+    ///
+    /// # Parameters
+    /// - `projection`: Optional requested-parent projection retained for this
+    ///   native temporary resource.
+    /// - `path`: Native path returned by successful creation.
+    ///
+    /// # Returns
+    /// The projected path, or the native path when no parent projection is
+    /// needed.
+    ///
+    /// # Errors
+    /// Returns the projection contract error without discarding its cause.
+    fn project_temp_path(
+        &self,
+        projection: Option<&LocalTempPathProjection>,
+        path: &NativePath,
+    ) -> FsResult<PathBuf> {
+        #[cfg(test)]
+        if FAIL_NEXT_TEMP_PROJECTION.with(|failed| failed.replace(false)) {
+            return Err(FsError::with_source(
+                FsErrorKind::ProviderContractViolation,
+                FsOperation::CreateTemp,
+                "injected temporary path projection failure",
+                std::io::Error::other("injected temporary path projection failure"),
+            ));
+        }
+        projection
+            .map(|projection| projection.project(path, FsOperation::CreateTemp))
+            .transpose()
+            .map(|projected| projected.unwrap_or_else(|| path.to_path_buf()))
+    }
+
     /// Creates a temporary file and retains cleanup ownership after partial
     /// failure.
     ///
@@ -259,7 +299,12 @@ impl LocalFileSystemSpi {
             .parent()
             .map(|path| self.native_temp_parent(path))
             .transpose()
-            .map_err(|error| TempCreateFailure::new(error, None))?;
+            .map_err(|error| {
+                TempCreateFailure::new(
+                    self.request_error(error, FsOperation::CreateTemp, request.options().parent()),
+                    None,
+                )
+            })?;
         let mut options = native_files::options::LocalTempFileOptions::new()
             .with_prefix(request.options().prefix())
             .with_suffix(request.options().suffix());
@@ -279,10 +324,16 @@ impl LocalFileSystemSpi {
                 let (cause, recovery) = error.into_temp_recovery_parts();
                 let partial_creation = recovery.is_some();
                 let mapped = match request.options().parent() {
-                    Some(parent) => error_mapper::map(cause, FsOperation::Provider, parent, None, &self.provider_id),
+                    Some(parent) => error_mapper::map(
+                        cause,
+                        FsOperation::CreateTemp,
+                        parent,
+                        None,
+                        &self.provider_id,
+                    ),
                     None => error_mapper::map_without_path(
                         cause,
-                        FsOperation::Provider,
+                        FsOperation::CreateTemp,
                         "native temporary file creation failed",
                         &self.provider_id,
                     ),
@@ -297,6 +348,7 @@ impl LocalFileSystemSpi {
                         owner,
                         self.is_rooted(),
                         self.provider_id.clone(),
+                        self.temp_cleanup_control.clone(),
                     )) as Box<dyn TempResourceSpi>
                 });
                 return Err(TempCreateFailure::new(mapped, session));
@@ -305,14 +357,39 @@ impl LocalFileSystemSpi {
         let projection = parent
             .as_deref()
             .map(|parent| LocalTempPathProjection::new(parent, value.creation_parent()));
-        let public_path = projection
-            .as_ref()
-            .map(|projection| projection.project(value.path(), FsOperation::CreateTemp))
-            .transpose()
-            .map_err(|error| TempCreateFailure::new(error, None))?;
-        let path = self
-            .logical_path(public_path.as_deref().unwrap_or(value.path()), FsOperation::CreateTemp)
-            .map_err(|error| TempCreateFailure::new(error, None))?;
+        let public_path = self.project_temp_path(projection.as_ref(), value.path());
+        let public_path = match public_path {
+            Ok(path) => path,
+            Err(error) => {
+                let error =
+                    self.request_error(error, FsOperation::CreateTemp, request.options().parent());
+                let recovery = Box::new(LocalTempRecoverySpi::file(
+                    value,
+                    self.is_rooted(),
+                    self.provider_id.clone(),
+                ));
+                return Err(TempCreateFailure::new(
+                    error.with_effect_state(FsEffectState::PartiallyApplied),
+                    Some(recovery),
+                ));
+            }
+        };
+        let path = match self.logical_path(public_path.as_path(), FsOperation::CreateTemp) {
+            Ok(path) => path,
+            Err(error) => {
+                let error =
+                    self.request_error(error, FsOperation::CreateTemp, request.options().parent());
+                let recovery = Box::new(LocalTempRecoverySpi::file(
+                    value,
+                    self.is_rooted(),
+                    self.provider_id.clone(),
+                ));
+                return Err(TempCreateFailure::new(
+                    error.with_effect_state(FsEffectState::PartiallyApplied),
+                    Some(recovery),
+                ));
+            }
+        };
         Ok(OpenedTempFile::new(
             self.info(path).with_metadata(FileMetadata::new(FileKind::File)),
             Box::new(LocalTempResourceSpi::file(
@@ -344,7 +421,12 @@ impl LocalFileSystemSpi {
             .parent()
             .map(|path| self.native_temp_parent(path))
             .transpose()
-            .map_err(|error| TempCreateFailure::new(error, None))?;
+            .map_err(|error| {
+                TempCreateFailure::new(
+                    self.request_error(error, FsOperation::CreateTemp, request.options().parent()),
+                    None,
+                )
+            })?;
         let mut options = native_files::options::LocalTempDirectoryOptions::new()
             .with_prefix(request.options().prefix())
             .with_suffix(request.options().suffix())
@@ -365,10 +447,16 @@ impl LocalFileSystemSpi {
                 let (cause, recovery) = error.into_temp_recovery_parts();
                 let partial_creation = recovery.is_some();
                 let mapped = match request.options().parent() {
-                    Some(parent) => error_mapper::map(cause, FsOperation::Provider, parent, None, &self.provider_id),
+                    Some(parent) => error_mapper::map(
+                        cause,
+                        FsOperation::CreateTemp,
+                        parent,
+                        None,
+                        &self.provider_id,
+                    ),
                     None => error_mapper::map_without_path(
                         cause,
-                        FsOperation::Provider,
+                        FsOperation::CreateTemp,
                         "native temporary directory creation failed",
                         &self.provider_id,
                     ),
@@ -383,6 +471,7 @@ impl LocalFileSystemSpi {
                         owner,
                         self.is_rooted(),
                         self.provider_id.clone(),
+                        self.temp_cleanup_control.clone(),
                     )) as Box<dyn TempResourceSpi>
                 });
                 return Err(TempCreateFailure::new(mapped, session));
@@ -391,14 +480,41 @@ impl LocalFileSystemSpi {
         let projection = parent
             .as_deref()
             .map(|parent| LocalTempPathProjection::new(parent, value.creation_parent()));
-        let public_path = projection
-            .as_ref()
-            .map(|projection| projection.project(value.path(), FsOperation::CreateTemp))
-            .transpose()
-            .map_err(|error| TempCreateFailure::new(error, None))?;
-        let path = self
-            .logical_path(public_path.as_deref().unwrap_or(value.path()), FsOperation::CreateTemp)
-            .map_err(|error| TempCreateFailure::new(error, None))?;
+        let public_path = self.project_temp_path(projection.as_ref(), value.path());
+        let public_path = match public_path {
+            Ok(path) => path,
+            Err(error) => {
+                let error =
+                    self.request_error(error, FsOperation::CreateTemp, request.options().parent());
+                let recovery = Box::new(LocalTempRecoverySpi::directory(
+                    value,
+                    self.is_rooted(),
+                    self.provider_id.clone(),
+                    self.temp_cleanup_control.clone(),
+                ));
+                return Err(TempCreateFailure::new(
+                    error.with_effect_state(FsEffectState::PartiallyApplied),
+                    Some(recovery),
+                ));
+            }
+        };
+        let path = match self.logical_path(public_path.as_path(), FsOperation::CreateTemp) {
+            Ok(path) => path,
+            Err(error) => {
+                let error =
+                    self.request_error(error, FsOperation::CreateTemp, request.options().parent());
+                let recovery = Box::new(LocalTempRecoverySpi::directory(
+                    value,
+                    self.is_rooted(),
+                    self.provider_id.clone(),
+                    self.temp_cleanup_control.clone(),
+                ));
+                return Err(TempCreateFailure::new(
+                    error.with_effect_state(FsEffectState::PartiallyApplied),
+                    Some(recovery),
+                ));
+            }
+        };
         Ok(OpenedTempDirectory::new(
             self.info(path).with_metadata(FileMetadata::new(FileKind::Directory)),
             Box::new(LocalTempResourceSpi::directory(
@@ -999,6 +1115,29 @@ impl LocalFileSystemSpi {
             None => mapped,
         }
     }
+
+    /// Adds request context to a pre-I/O conversion or option failure.
+    ///
+    /// # Parameters
+    /// - `error`: Original conversion or option failure.
+    /// - `operation`: SPI operation requested by the caller.
+    /// - `path`: Logical request path, when the SPI request has one.
+    ///
+    /// # Returns
+    /// The same failure reason with request operation, path, provider, and a
+    /// known unchanged effect when no effect was already recorded.
+    fn request_error(&self, error: FsError, operation: FsOperation, path: Option<&Path>) -> FsError {
+        let error = error.with_operation(operation).with_provider(&self.provider_id);
+        let error = match path {
+            Some(path) => error.with_path(path.clone()),
+            None => error,
+        };
+        if error.effect_state().is_none() {
+            error.with_effect_state(FsEffectState::Unchanged)
+        } else {
+            error
+        }
+    }
 }
 
 impl FileSystemSpi for LocalFileSystemSpi {
@@ -1028,7 +1167,9 @@ impl FileSystemSpi for LocalFileSystemSpi {
     ///
     /// Returns path-conversion errors or mapped native metadata failures.
     fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
-        let path = self.native_path(request.path())?;
+        let path = self.native_path(request.path()).map_err(|error| {
+            self.request_error(error, FsOperation::Stat, Some(request.path()))
+        })?;
         self.native
             .metadata(&path)
             .map(|value| StatResponse::new(request.path().clone(), local_outcome_mapper::metadata(value)))
@@ -1059,13 +1200,17 @@ impl FileSystemSpi for LocalFileSystemSpi {
                 "local listing requires a directory path",
             )
             .with_provider(&self.provider_id)
+                .with_effect_state(FsEffectState::Unchanged)
         })?;
-        let path = self.native_path(logical_path)?;
+        let path = self
+            .native_path(logical_path)
+            .map_err(|error| self.request_error(error, FsOperation::List, Some(logical_path)))?;
         let options = local_options_mapper::list(
             request.options(),
             self.native.scope(),
             *self.native.default_list_options(),
-        )?;
+        )
+        .map_err(|error| self.request_error(error, FsOperation::List, Some(logical_path)))?;
         let descend_subtree = match request.options().options().filter() {
             Some(ListFilter::Subtree(prefix)) => {
                 let logical_prefix = Path::parse(prefix).map_err(|error| {
@@ -1077,6 +1222,7 @@ impl FileSystemSpi for LocalFileSystemSpi {
                     )
                     .with_path(logical_path.clone())
                     .with_provider(&self.provider_id)
+                    .with_effect_state(FsEffectState::Unchanged)
                 })?;
                 Some(
                     local_path_mapper::native(native_files::path::LocalFileSystemScope::Rooted, &logical_prefix)
@@ -1089,6 +1235,7 @@ impl FileSystemSpi for LocalFileSystemSpi {
                             )
                             .with_path(logical_path.clone())
                             .with_provider(&self.provider_id)
+                            .with_effect_state(FsEffectState::Unchanged)
                         })?,
                 )
             }
@@ -1127,7 +1274,9 @@ impl FileSystemSpi for LocalFileSystemSpi {
     ///
     /// Returns path-conversion errors or mapped native open failures.
     fn open_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedReader> {
-        let path = self.native_path(request.path())?;
+        let path = self.native_path(request.path()).map_err(|error| {
+            self.request_error(error, FsOperation::OpenReader, Some(request.path()))
+        })?;
         let options = self.read_options(request.options());
         let reader = self
             .native
@@ -1167,7 +1316,9 @@ impl FileSystemSpi for LocalFileSystemSpi {
     ///
     /// Returns an error if path conversion or opening the native reader fails.
     fn open_random_access_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedRandomAccessReader> {
-        let path = self.native_path(request.path())?;
+        let path = self.native_path(request.path()).map_err(|error| {
+            self.request_error(error, FsOperation::OpenReader, Some(request.path()))
+        })?;
         let options = self.read_options(request.options());
         let reader = self
             .native
@@ -1202,10 +1353,10 @@ impl FileSystemSpi for LocalFileSystemSpi {
     fn open_writer(&self, request: OpenWriterRequest<'_>) -> FsResult<OpenedWriter> {
         let path = self
             .native_path(request.path())
-            .map_err(|error| error.with_effect_state(FsEffectState::Unchanged))?;
+            .map_err(|error| self.request_error(error, FsOperation::OpenWriter, Some(request.path())))?;
         let options = self
             .write_options(request.options())
-            .map_err(|error| error.with_effect_state(FsEffectState::Unchanged))?;
+            .map_err(|error| self.request_error(error, FsOperation::OpenWriter, Some(request.path())))?;
         self.native
             .open_writer_with_options(&path, native_option_call_recording::write(&options))
             .map(|value| {
@@ -1233,8 +1384,11 @@ impl FileSystemSpi for LocalFileSystemSpi {
     /// Returns path or option conversion errors and mapped native creation
     /// failures.
     fn create_directory(&self, request: CreateDirectoryRequest<'_>) -> FsResult<CreateDirectoryOutcome> {
-        let path = self.native_path(request.path())?;
-        let options = local_options_mapper::create_directory(request.options())?;
+        let path = self.native_path(request.path()).map_err(|error| {
+            self.request_error(error, FsOperation::CreateDir, Some(request.path()))
+        })?;
+        let options = local_options_mapper::create_directory(request.options())
+            .map_err(|error| self.request_error(error, FsOperation::CreateDir, Some(request.path())))?;
         self.native
             .create_directory_with_options(&path, &options)
             .map(|value| CreateDirectoryOutcome::new(!value.created()))
@@ -1255,7 +1409,9 @@ impl FileSystemSpi for LocalFileSystemSpi {
     ///
     /// Returns path-conversion errors or mapped native deletion failures.
     fn delete_file(&self, request: DeleteFileRequest<'_>) -> FsResult<DeleteOutcome> {
-        let path = self.native_path(request.path())?;
+        let path = self.native_path(request.path()).map_err(|error| {
+            self.request_error(error, FsOperation::Delete, Some(request.path()))
+        })?;
         let options = local_options_mapper::delete(request.options(), *self.native.default_delete_options());
         self.native
             .delete_file_with_options(&path, &options)
@@ -1277,7 +1433,9 @@ impl FileSystemSpi for LocalFileSystemSpi {
     ///
     /// Returns path-conversion errors or mapped native deletion failures.
     fn delete_directory(&self, request: DeleteDirectoryRequest<'_>) -> FsResult<DeleteOutcome> {
-        let path = self.native_path(request.path())?;
+        let path = self.native_path(request.path()).map_err(|error| {
+            self.request_error(error, FsOperation::Delete, Some(request.path()))
+        })?;
         let options = local_options_mapper::delete(request.options(), *self.native.default_delete_options());
         self.native
             .delete_directory_with_options(&path, &options)
@@ -1565,12 +1723,128 @@ mod tests {
     use qubit_local_files::options::LocalListOptions;
     use qubit_local_files::options::LocalTempCleanupLimits;
     use qubit_local_files::outcome::LocalCopyFailure;
+    use qubit_local_files::test_support::install_test_fault;
 
     use super::LocalFileSystemSpi;
+    use super::FAIL_NEXT_TEMP_PROJECTION;
     use super::native_option_call_recording::NativeOptionCall;
     use super::native_option_call_recording::take as take_native_option_calls;
     use crate::LocalTempCleanupControl;
     use crate::LocalTempCleanupResourceLimits;
+
+    /// Direct path conversion failures retain the current request context.
+    #[test]
+    fn test_direct_stat_path_conversion_failure_retains_request_context_and_known_effect() {
+        let spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
+        let path = Path::parse("/%2F").expect("escaped separator path parses");
+        let cause = spi.native_path(&path).expect_err("native conversion rejects separator");
+        let error = spi.request_error(cause, FsOperation::Stat, Some(&path));
+
+        assert_eq!(FsErrorKind::InvalidPath, error.kind());
+        assert_eq!(FsOperation::Stat, error.operation());
+        assert_eq!(Some(&path), error.path());
+        assert_eq!(Some("local-file"), error.provider());
+        assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
+        assert!(error.to_string().contains("local native path conversion failed"));
+        assert!(error.source().is_some(), "the native conversion reason is retained");
+    }
+
+    /// Direct option rejection keeps its request context and unchanged effect.
+    #[test]
+    fn test_direct_list_option_rejection_retains_request_context_and_known_effect() {
+        let spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
+        let path = Path::root();
+        let error = spi.request_error(
+            qubit_fs::error::FsError::new(
+                FsErrorKind::InvalidOptions,
+                FsOperation::List,
+                "local adapter does not support listing literal-prefix filters",
+            ),
+            FsOperation::List,
+            Some(&path),
+        );
+
+        assert_eq!(FsOperation::List, error.operation());
+        assert_eq!(Some(&path), error.path());
+        assert_eq!(Some("local-file"), error.provider());
+        assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
+        assert!(error.to_string().contains("literal-prefix"));
+    }
+
+    /// Public temporary creation retains native ownership when logical path
+    /// projection fails after successful native creation.
+    #[test]
+    fn test_temp_projection_failure_retains_cleanup_only_recovery_for_file_and_directory() {
+        for directory in [false, true] {
+            let root = tempfile::tempdir().expect("fixture root");
+            let cleanup_control = directory.then(|| {
+                LocalTempCleanupControl::new(Some(LocalTempCleanupResourceLimits::new(
+                    4,
+                    16,
+                    4_096,
+                    Duration::from_secs(30),
+                )))
+            });
+            let mut spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
+            if let Some(control) = &cleanup_control {
+                spi = spi.with_temp_cleanup_control(control.clone());
+            }
+            let filesystem = FileSystem::from_spi(spi).expect("facade");
+            let parent = crate::host_path_to_logical(root.path()).expect("host parent");
+            FAIL_NEXT_TEMP_PROJECTION.with(|failed| failed.set(true));
+
+            let mut failure = if directory {
+                filesystem
+                    .create_temp_directory(TempOptions::default().with_parent(Some(parent.clone())))
+                    .expect_err("directory path projection should fail")
+            } else {
+                filesystem
+                    .create_temp_file(TempOptions::default().with_parent(Some(parent.clone())))
+                    .expect_err("file path projection should fail")
+            };
+
+            assert_eq!(qubit_fs::error::OpenFailureStage::ProviderOpen, failure.stage());
+            assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
+            assert_eq!(FsOperation::CreateTemp, failure.error().operation());
+            assert_eq!(Some(&parent), failure.error().path());
+            assert_eq!(Some("local-file"), failure.error().provider());
+            assert_eq!(Some(FsEffectState::PartiallyApplied), failure.error().effect_state());
+            assert!(failure.error().to_string().contains("injected temporary path projection failure"));
+            assert!(
+                failure
+                    .error()
+                    .source()
+                    .is_some_and(|cause| cause.to_string().contains("injected temporary path projection failure")),
+                "the original projection cause remains attached"
+            );
+            assert!(failure.recovery().is_some(), "native cleanup owner must be retained");
+
+            let recovery_fault = install_test_fault(if directory {
+                "temp-directory-sandbox-remove"
+            } else {
+                "temp-file-sandbox-remove"
+            })
+            .expect("one-shot cleanup fault");
+            let recovery = failure.recovery_mut().expect("cleanup-only recovery session");
+            assert!(recovery.cleanup().is_err(), "first cleanup attempt is injected to fail");
+            drop(recovery_fault);
+            if let Some(control) = cleanup_control {
+                control.set_limits(Some(LocalTempCleanupResourceLimits::new(
+                    0,
+                    0,
+                    0,
+                    Duration::ZERO,
+                )));
+                assert_eq!(
+                    FsErrorKind::Timeout,
+                    recovery.cleanup().expect_err("shared cleanup limits apply to recovery").kind()
+                );
+                control.set_limits(None);
+            }
+            recovery.cleanup().expect("the same session retries cleanup");
+            assert_eq!(0, std::fs::read_dir(root.path()).expect("parent listing").count());
+        }
+    }
 
     /// Legacy-only adapter that exercises FileSystemSpi's default recovery
     /// bridge while delegating creation to the local provider's old methods.
@@ -1670,15 +1944,21 @@ mod tests {
             .create_temp_file(TempOptions::default().with_parent(Some(parent.clone())))
             .expect_err("Host temp file parent must reject an encoded native separator");
         assert_eq!(FsErrorKind::InvalidPath, file_error.error().kind());
+        assert_eq!(FsOperation::CreateTemp, file_error.error().operation());
         assert_eq!(Some(&parent), file_error.error().path());
         assert_eq!(Some("local-file"), file_error.error().provider());
+        assert_eq!(Some(FsEffectState::Unchanged), file_error.error().effect_state());
+        assert!(file_error.error().to_string().contains("local native path conversion failed"));
 
         let directory_error = filesystem
             .create_temp_directory(TempOptions::default().with_parent(Some(parent.clone())))
             .expect_err("Host temp directory parent must reject an encoded native separator");
         assert_eq!(FsErrorKind::InvalidPath, directory_error.error().kind());
+        assert_eq!(FsOperation::CreateTemp, directory_error.error().operation());
         assert_eq!(Some(&parent), directory_error.error().path());
         assert_eq!(Some("local-file"), directory_error.error().provider());
+        assert_eq!(Some(FsEffectState::Unchanged), directory_error.error().effect_state());
+        assert!(directory_error.error().to_string().contains("local native path conversion failed"));
     }
 
     #[test]
