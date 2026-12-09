@@ -1901,6 +1901,8 @@ mod tests {
         expected_state: PersistFailureState,
         expected_target: PathBuf,
         original_target: Option<Vec<u8>>,
+        source_path: PathBuf,
+        original_source: Option<Vec<u8>>,
         surviving_entries: Vec<(PathBuf, Vec<u8>)>,
         retry_cleanup: bool,
     }
@@ -1910,6 +1912,7 @@ mod tests {
             let result = self.inner.persist(request);
             assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
             assert_target_unchanged(&self.expected_target, self.original_target.as_deref());
+            assert_target_unchanged(&self.source_path, self.original_source.as_deref());
             assert_surviving_entries(&self.surviving_entries);
             if self.retry_cleanup {
                 self.inner
@@ -1923,6 +1926,7 @@ mod tests {
             let result = self.inner.keep();
             assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
             assert_target_unchanged(&self.expected_target, self.original_target.as_deref());
+            assert_target_unchanged(&self.source_path, self.original_source.as_deref());
             assert_surviving_entries(&self.surviving_entries);
             if self.retry_cleanup {
                 self.inner
@@ -1939,8 +1943,22 @@ mod tests {
 
     fn assert_target_unchanged(target: &std::path::Path, contents: Option<&[u8]>) {
         match contents {
-            Some(contents) => assert_eq!(contents, std::fs::read(target).expect("target remains present")),
-            None => assert!(!target.exists(), "released keep target remains absent"),
+            Some(contents) => assert_eq!(contents, std::fs::read(target).unwrap_or_else(|error| {
+                panic!("target {} probe failed: {error}", target.display())
+            })),
+            None => match std::fs::read(target) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => panic!("target probe failed: {error}"),
+                Ok(_) => panic!("released target remains absent"),
+            },
+        }
+    }
+
+    fn read_optional_target(target: &std::path::Path) -> Option<Vec<u8>> {
+        match std::fs::read(target) {
+            Ok(contents) => Some(contents),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => panic!("target {} probe failed: {error}", target.display()),
         }
     }
 
@@ -2011,11 +2029,11 @@ mod tests {
                 .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(root.path()))
                 .expect("native temporary file");
             let source = owner.path().to_path_buf();
+            let original_source = std::fs::read(&source).expect("original source contents");
             let generated_keep_target = owner
-                .path()
-                .parent()
-                .expect("native temporary file parent")
+                .creation_parent()
                 .join(owner.path().file_name().expect("native temporary filename"));
+            assert_ne!(source, generated_keep_target, "keep target is distinct from source");
             let keep_sentinel = b"keep source remains unchanged";
             std::fs::write(&generated_keep_target, keep_sentinel).expect("keep target sentinel");
             let mut surviving_entries = Vec::new();
@@ -2039,8 +2057,10 @@ mod tests {
                 assert!(cleanup_error.source().is_some(), "native cleanup cause is preserved");
                 assert_eq!(Some(FsEffectState::Unchanged), cleanup_error.effect_state());
                 surviving_entries.push((source.clone(), b"replacement survives".to_vec()));
-                surviving_entries.push((moved, keep_sentinel.to_vec()));
+                surviving_entries.push((moved, original_source.clone()));
             }
+            let keep_target_state = read_optional_target(&generated_keep_target);
+            let source_state = read_optional_target(&source);
             let operation = if keep {
                 FsOperation::KeepTemp
             } else {
@@ -2056,16 +2076,12 @@ mod tests {
                 expected_state,
                 expected_target: if keep { generated_keep_target } else { target_native },
                 original_target: if keep {
-                    if replace_source {
-                        Some(b"replacement survives".to_vec())
-                    } else if fail_cleanup || cleanup_state == PersistFailureState::NotPublishedSourceReleased {
-                        None
-                    } else {
-                        Some(keep_sentinel.to_vec())
-                    }
+                    keep_target_state
                 } else {
                     Some(b"unchanged".to_vec())
                 },
+                source_path: source.clone(),
+                original_source: source_state,
                 surviving_entries,
                 retry_cleanup: fail_cleanup,
             };
