@@ -413,7 +413,7 @@ persist、cleanup 和 child 操作继续使用原 root authority，不能把 dia
 path 当作 cleanup 权限。
 
 Persist failure mapping 同时使用 native 的两个维度；effect 只描述本次目标发布，不能代替
-历史发布事实：
+历史发布事实。下表的 `FsEffectState` 是 native failure 未提供 effect 时使用的回退语义：
 
 | Native publication | Native source | `qubit-fs` state | `FsEffectState` |
 | --- | --- | --- | --- |
@@ -426,6 +426,10 @@ Persist failure mapping 同时使用 native 的两个维度；effect 只描述�
 | `Published` | `Indeterminate` | `PublishedSourceIndeterminate` | `Applied` |
 | `Indeterminate` | 任意 | `Indeterminate` | `Indeterminate` |
 | `Published` | `Owned` | 内部不变量违例，映射为 `Indeterminate` | `Indeterminate` |
+
+目标未发布并不代表 namespace 没有变化。例如复制截止时间回归
+`test_copy_failure_maps_created_parent_without_published_target` 会检查：首级父目录已经创建、
+请求目标仍未发布，而 effect 是 `PartiallyApplied`。不能仅凭目标缺失就推断为 `Unchanged`。
 
 Adapter 先把原生错误持有的资源放回 session slot，再构造可移植错误。在直接 adapter
 边界，非法重试被拒绝时，本次调用的目标 effect 为 `Unchanged`。门面可能不再调用 adapter，
@@ -441,6 +445,13 @@ Adapter 先把原生错误持有的资源放回 session slot，再构造可移�
 `cleanup`、Drop 或 publication 失败后的 native 清理。cleanup 仍可能执行同步递归工作；
 显式 cleanup 报告错误，Drop 是 best effort。适配层可通过独立共享 control 配置 native
 临时目录清理上限；普通删除预算不代表全部生命周期操作的总配额。
+
+使用 registry 时，可通过 `LocalFileSystemProvider::temp_cleanup_control()` 获取该 provider
+共用的 control；它同时供 Host 或 Rooted resolution 使用。provider 的 clone 和 control 的 clone
+都共享同一配置，分别新建的 control 则互相隔离。直接创建 Host 或 Rooted 门面时，可将 control
+传给 `LocalFileSystems::host_with_temp_cleanup` 或
+`LocalFileSystems::rooted_with_id_and_temp_cleanup`；直接构造 SPI 时，在创建 `FileSystem` 前调用
+`with_temp_cleanup_control`。
 
 临时目录 cleanup 使用 native 层独立于普通 `delete_file`/`delete_directory` 的上限。
 `LocalTempCleanupControl` 的 clone 共享配置，关联的 adapter 目录也共用该 control；`None` 表示
