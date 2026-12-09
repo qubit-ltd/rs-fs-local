@@ -285,10 +285,14 @@ LocalTempFile / LocalTempDirectory → temp session adapter
 
 The public resource remains bound to its originating `FileSystem`. Rooted
 persist, cleanup, and child operations retain the original root authority.
-Persist failure mapping uses both native axes; the effect column describes the
-current target publication attempt rather than all historical publication.
-The `FsEffectState` values in this table are fallback semantics when the
-native failure provides no effect state:
+Persist failures report three separate facts: native publication status,
+qualification of the native source, and the namespace effect of this call.
+The mapped `PersistFailureState` is selected from the first two facts. An
+available native effect is preserved as the namespace effect; the table's
+`FsEffectState` column applies only when the native failure provides no effect
+state. Publication status describes the requested target, while effect also
+accounts for other namespace changes made by the same call. Neither describes
+publication history from earlier calls.
 
 | Native publication | Native source | `qubit-fs` state | `FsEffectState` |
 | --- | --- | --- | --- |
@@ -303,10 +307,17 @@ native failure provides no effect state:
 | `Published` | `Owned` | invariant violation; `Indeterminate` | `Indeterminate` |
 
 Do not infer `Unchanged` from an unpublished target when the operation has
-other namespace effects. For example, the copy deadline regression
-`test_copy_failure_maps_created_parent_without_published_target` verifies that
-the first parent component remains, the requested target is not published, and
-the effect is `PartiallyApplied`.
+other namespace effects. The regression
+`test_host_and_rooted_temp_persist_install_faults_retain_retry_ownership`
+exercises both Host and Rooted temporary files and directories: with
+`creates_parent`, the parent directory remains after the injected destination
+install failure, the requested target is not published, and the original
+native source remains owned and can be retried. These facts coexist: the
+publication status is `NotPublished`, source qualification is `Owned`, and the
+native failure supplies `PartiallyApplied` because the parent was created.
+The target is absent, but the namespace is not unchanged. The separate copy
+deadline regression `test_copy_failure_maps_created_parent_without_published_target`
+checks the same distinction for copy.
 
 The adapter restores the retained native resource before constructing the
 portable error. At the direct adapter boundary, a rejected invalid retry has an
@@ -324,9 +335,11 @@ source-indeterminate state and preserves the known target effect. Future unknown
 variants and the invalid `Published` + `Owned` combination fall back
 conservatively to `Indeterminate`.
 
-For registry users, `LocalFileSystemProvider::temp_cleanup_control()` returns
-the shared control used by that provider's Host or Rooted resolutions. Provider
-clones and clones of the returned control share the same setting; separately
+Registry provider construction starts with unbounded temporary-directory
+cleanup. Each provider instance has one fixed authority mode, Host or Rooted;
+all its resolutions use that mode. `LocalFileSystemProvider::temp_cleanup_control()`
+returns the shared control used by that provider's resolutions. Provider
+clones and clones of the returned control share the same setting; independently
 constructed controls are isolated. Direct Host and Rooted facades can receive a
 control through `LocalFileSystems::host_with_temp_cleanup` or
 `LocalFileSystems::rooted_with_id_and_temp_cleanup`; direct SPI construction
@@ -335,8 +348,8 @@ uses `with_temp_cleanup_control` before building the `FileSystem`.
 Temporary-directory cleanup has native limits separate from ordinary
 `delete_file`/`delete_directory` budgets. `LocalTempCleanupControl` is shared by
 its clones and associated adapter directories; `None` means unbounded native
-cleanup. Existing constructors (including the registry provider) keep their
-unbounded behavior. New temporary directories receive the current limits at
+cleanup. Existing constructors (including registry provider construction) keep
+their unbounded behavior. New temporary directories receive the current limits at
 creation; the adapter refreshes them again before `persist`, `keep`, explicit
 `cleanup`, and `Drop`. A control update therefore affects subsequent adapter
 operations that refresh those limits; it does not
