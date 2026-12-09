@@ -108,6 +108,41 @@ impl LocalTempRecoverySpi {
             cleanup_control,
         }
     }
+
+    /// Applies the latest shared cleanup snapshot to a retained directory
+    /// before an explicit cleanup attempt or owner drop.
+    fn refresh_directory_cleanup_limits(&mut self) {
+        let Some(LocalTempOwner::Directory(directory)) = self.owner.as_mut() else {
+            return;
+        };
+        if let Some(control) = &self.cleanup_control {
+            directory.set_cleanup_limits(
+                control
+                    .limits()
+                    .map(LocalTempCleanupResourceLimits::native_limits)
+                    .unwrap_or_default(),
+            );
+        }
+    }
+
+    /// Builds a rejected publication error from the current cleanup owner.
+    fn publication_rejection(&self, operation: FsOperation) -> SpiPersistFailure {
+        let state = if self.owner.is_some() {
+            PersistFailureState::NotPublishedSourceCleanupRequired
+        } else {
+            PersistFailureState::NotPublishedSourceReleased
+        };
+        SpiPersistFailure::new(
+            FsError::new(
+                FsErrorKind::InvalidState,
+                operation,
+                "failed temporary creation permits cleanup only",
+            )
+            .with_provider(&self.provider_id)
+            .with_effect_state(FsEffectState::Unchanged),
+            state,
+        )
+    }
 }
 
 impl TempResourceSpi for LocalTempRecoverySpi {
@@ -120,18 +155,10 @@ impl TempResourceSpi for LocalTempRecoverySpi {
     ///
     /// # Errors
     ///
-    /// Always returns `InvalidState` while retaining cleanup ownership.
+    /// Always returns `InvalidState` and reports whether cleanup ownership
+    /// remains.
     fn persist(&mut self, _: PersistRequest<'_>) -> Result<PersistOutcome, SpiPersistFailure> {
-        Err(SpiPersistFailure::new(
-            FsError::new(
-                FsErrorKind::InvalidState,
-                FsOperation::PersistTemp,
-                "failed temporary creation permits cleanup only",
-            )
-            .with_provider(&self.provider_id)
-            .with_effect_state(FsEffectState::PartiallyApplied),
-            PersistFailureState::NotPublishedSourceCleanupRequired,
-        ))
+        Err(self.publication_rejection(FsOperation::PersistTemp))
     }
 
     /// Rejects keeping the partial object because failed creation permits
@@ -143,18 +170,10 @@ impl TempResourceSpi for LocalTempRecoverySpi {
     ///
     /// # Errors
     ///
-    /// Always returns `InvalidState` while retaining cleanup ownership.
+    /// Always returns `InvalidState` and reports whether cleanup ownership
+    /// remains.
     fn keep(&mut self) -> Result<PersistOutcome, SpiPersistFailure> {
-        Err(SpiPersistFailure::new(
-            FsError::new(
-                FsErrorKind::InvalidState,
-                FsOperation::PersistTemp,
-                "failed temporary creation permits cleanup only",
-            )
-            .with_provider(&self.provider_id)
-            .with_effect_state(FsEffectState::PartiallyApplied),
-            PersistFailureState::NotPublishedSourceCleanupRequired,
-        ))
+        Err(self.publication_rejection(FsOperation::KeepTemp))
     }
 
     /// Retries cleanup while retaining native authority after a failure.
@@ -167,20 +186,11 @@ impl TempResourceSpi for LocalTempRecoverySpi {
     ///
     /// Returns the mapped native cleanup failure while retaining the owner.
     fn cleanup(&mut self) -> FsResult<()> {
+        self.refresh_directory_cleanup_limits();
         let Some(owner) = self.owner.as_mut() else {
             return Ok(());
         };
-        if let LocalTempOwner::Directory(directory) = owner
-            && let Some(control) = &self.cleanup_control
-        {
-            directory.set_cleanup_limits(
-                control
-                    .limits()
-                    .map(LocalTempCleanupResourceLimits::native_limits)
-                    .unwrap_or_default(),
-            );
-        }
-        owner.cleanup().map_err(|error| {
+        let result = owner.cleanup().map_err(|error| {
             let operation = FsOperation::CleanupTemp;
             let logical = local_path_mapper::logical(
                 if self.rooted {
@@ -201,6 +211,55 @@ impl TempResourceSpi for LocalTempRecoverySpi {
                 Ok(path) => mapped.with_path(path),
                 Err(_) => mapped,
             }
-        })
+        });
+        if result.is_ok() {
+            self.owner.take();
+        }
+        result
+    }
+}
+
+impl Drop for LocalTempRecoverySpi {
+    /// Refreshes the directory owner snapshot before its native owner makes
+    /// its one best-effort cleanup attempt.
+    fn drop(&mut self) {
+        self.refresh_directory_cleanup_limits();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qubit_fs::spi::TempResourceSpi;
+    use qubit_local_files::LocalFileSystem;
+    use qubit_local_files::test_support::install_test_fault;
+
+    use super::LocalTempRecoverySpi;
+
+    /// Failed cleanup preserves the native owner for retry; success removes
+    /// that same owner from the SPI session.
+    #[test]
+    fn test_cleanup_failure_retains_owner_and_success_releases_it() {
+        let owner = LocalFileSystem::host()
+            .expect("host filesystem")
+            .create_temp_file()
+            .expect("native temporary file");
+        let mut recovery = LocalTempRecoverySpi::file(owner, false, "local-file".to_owned());
+        let cleanup_fault = install_test_fault("temp-file-sandbox-remove").expect("cleanup fault");
+        let _cleanup_error = recovery
+            .cleanup()
+            .expect_err("injected sandbox failure keeps recovery responsibility");
+        assert!(
+            recovery.owner.is_some(),
+            "failed cleanup retains the native owner"
+        );
+
+        drop(cleanup_fault);
+        recovery
+            .cleanup()
+            .expect("the retained owner retries cleanup");
+        assert!(
+            recovery.owner.is_none(),
+            "successful cleanup releases the native owner"
+        );
     }
 }

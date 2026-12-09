@@ -1668,7 +1668,9 @@ impl LocalFileSystemSpi {
 mod tests {
     use std::error::Error;
     use std::num::NonZeroUsize;
+    use std::path::PathBuf;
     use std::sync::Arc;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering;
     use std::time::Duration;
@@ -1700,12 +1702,16 @@ mod tests {
     use qubit_fs::spi::ListRequest;
     use qubit_fs::spi::OpenedTempDirectory;
     use qubit_fs::spi::OpenedTempFile;
+    use qubit_fs::spi::PersistRequest;
     use qubit_fs::spi::ProviderOperation;
     use qubit_fs::spi::ProviderProperties;
+    use qubit_fs::spi::SpiPersistFailure;
     use qubit_fs::spi::StatRequest;
     use qubit_fs::spi::StatResponse;
+    use qubit_fs::spi::TempResourceSpi;
     use qubit_fs::temp::PersistFailureState;
     use qubit_fs::temp::PersistOptions;
+    use qubit_fs::temp::PersistOutcome;
     use qubit_fs::temp::TempOptions;
     use qubit_fs::write::WriteOptions;
     use qubit_local_files::LocalFileSystem;
@@ -1727,9 +1733,42 @@ mod tests {
     /// Direct path conversion failures retain the current request context.
     #[test]
     fn test_direct_stat_path_conversion_failure_retains_request_context_and_known_effect() {
-        let spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
+        struct DirectStatErrorProbe {
+            inner: LocalFileSystemSpi,
+            expected_path: Path,
+        }
+
+        impl FileSystemSpi for DirectStatErrorProbe {
+            fn properties(&self) -> ProviderProperties {
+                self.inner.properties()
+            }
+
+            fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
+                assert_eq!(self.expected_path, *request.path());
+                let direct_result = self.inner.stat(request);
+                match &direct_result {
+                    Ok(_) => panic!("native path conversion must reject the separator"),
+                    Err(error) => {
+                        assert_eq!(FsErrorKind::InvalidPath, error.kind());
+                        assert_eq!(FsOperation::Stat, error.operation());
+                        assert_eq!(Some(&self.expected_path), error.path());
+                        assert_eq!(Some("local-file"), error.provider());
+                        assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
+                        assert!(error.to_string().contains("local native path conversion failed"));
+                        assert!(error.source().is_some(), "the original conversion cause remains attached");
+                    }
+                }
+                direct_result
+            }
+        }
+
         let path = Path::parse("/%2F").expect("escaped separator path parses");
-        let filesystem = FileSystem::from_spi(spi).expect("facade");
+        let spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
+        let filesystem = FileSystem::from_spi(DirectStatErrorProbe {
+            inner: spi,
+            expected_path: path.clone(),
+        })
+        .expect("facade");
         let error = filesystem.stat(&path).expect_err("native conversion rejects separator");
 
         assert_eq!(FsErrorKind::InvalidPath, error.kind());
@@ -1852,6 +1891,145 @@ mod tests {
         FileSystem::from_spi(RecoverySessionProbe { inner }).expect("facade")
     }
 
+    struct RecoveryRequestProbe {
+        inner: LocalTempRecoverySpi,
+        expected_operation: FsOperation,
+        expected_state: PersistFailureState,
+        expected_target: PathBuf,
+        original_target: Vec<u8>,
+    }
+
+    impl TempResourceSpi for RecoveryRequestProbe {
+        fn persist(&mut self, request: PersistRequest<'_>) -> Result<PersistOutcome, SpiPersistFailure> {
+            let result = self.inner.persist(request);
+            assert_recovery_request_failure(
+                &result,
+                self.expected_operation,
+                self.expected_state,
+            );
+            assert_eq!(self.original_target, std::fs::read(&self.expected_target).expect("target remains present"));
+            result
+        }
+
+        fn keep(&mut self) -> Result<PersistOutcome, SpiPersistFailure> {
+            let result = self.inner.keep();
+            assert_recovery_request_failure(
+                &result,
+                self.expected_operation,
+                self.expected_state,
+            );
+            assert_eq!(self.original_target, std::fs::read(&self.expected_target).expect("target remains present"));
+            result
+        }
+
+        fn cleanup(&mut self) -> FsResult<()> {
+            self.inner.cleanup()
+        }
+    }
+
+    fn assert_recovery_request_failure(
+        result: &Result<PersistOutcome, SpiPersistFailure>,
+        operation: FsOperation,
+        state: PersistFailureState,
+    ) {
+        let failure = match result {
+            Ok(_) => panic!("cleanup-only recovery must reject publication requests"),
+            Err(failure) => failure,
+        };
+        assert_eq!(state, failure.state());
+        assert_eq!(FsErrorKind::InvalidState, failure.error().kind());
+        assert_eq!(operation, failure.error().operation());
+        assert_eq!(None, failure.error().path());
+        assert_eq!(Some("local-file"), failure.error().provider());
+        assert_eq!(Some(FsEffectState::Unchanged), failure.error().effect_state());
+        assert!(failure.error().to_string().contains("permits cleanup only"));
+    }
+
+    /// Recovery requests report the raw SPI operation and current cleanup
+    /// ownership before facade lifecycle state can normalize the failure.
+    #[test]
+    fn test_recovery_session_persist_and_keep_report_owner_state_at_spi_return() {
+        for (keep, cleanup_state, fail_cleanup) in [
+            (false, PersistFailureState::NotPublishedSourceCleanupRequired, false),
+            (true, PersistFailureState::NotPublishedSourceCleanupRequired, false),
+            (false, PersistFailureState::NotPublishedSourceCleanupRequired, true),
+            (true, PersistFailureState::NotPublishedSourceCleanupRequired, true),
+            (false, PersistFailureState::NotPublishedSourceReleased, false),
+            (true, PersistFailureState::NotPublishedSourceReleased, false),
+        ] {
+            let root = tempfile::tempdir().expect("fixture root");
+            let target_native = root.path().join("published");
+            std::fs::write(&target_native, b"unchanged").expect("target sentinel");
+            let target = crate::host_path_to_logical(&target_native).expect("logical target");
+            let owner = LocalFileSystem::host()
+                .expect("host filesystem")
+                .create_temp_file()
+                .expect("native temporary file");
+            let mut recovery = LocalTempRecoverySpi::file(owner, false, "local-file".to_owned());
+            if fail_cleanup {
+                let cleanup_fault = install_test_fault("temp-file-sandbox-remove").expect("cleanup fault");
+                let _cleanup_error = recovery
+                    .cleanup()
+                    .expect_err("injected sandbox removal failure retains owner");
+                drop(cleanup_fault);
+            } else if cleanup_state == PersistFailureState::NotPublishedSourceReleased {
+                recovery.cleanup().expect("cleanup releases this recovery owner");
+            }
+            let operation = if keep { FsOperation::KeepTemp } else { FsOperation::PersistTemp };
+            let expected_state = cleanup_state;
+            let properties = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded())
+                .expect("local SPI")
+                .properties();
+            let probe = RecoveryRequestProbe {
+                inner: recovery,
+                expected_operation: operation,
+                expected_state,
+                expected_target: target_native,
+                original_target: b"unchanged".to_vec(),
+            };
+            let filesystem = FileSystem::from_spi(RecoveryRequestFilesystemProbe {
+                properties,
+                temp: Mutex::new(Some(Box::new(probe))),
+            })
+            .expect("facade");
+            let mut temporary = filesystem
+                .create_temp_file(TempOptions::default())
+                .expect("recovery-backed temporary file");
+            if keep {
+                let _failure = temporary.keep().expect_err("keep must be rejected at the SPI");
+            } else {
+                let _failure = temporary
+                    .persist(&target, PersistOptions::default())
+                    .expect_err("persist must be rejected at the SPI");
+            }
+        }
+    }
+
+    struct RecoveryRequestFilesystemProbe {
+        properties: ProviderProperties,
+        temp: Mutex<Option<Box<dyn TempResourceSpi>>>,
+    }
+
+    impl FileSystemSpi for RecoveryRequestFilesystemProbe {
+        fn properties(&self) -> ProviderProperties {
+            self.properties.clone()
+        }
+
+        fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
+            LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded())?.stat(request)
+        }
+
+        fn create_temp_file(&self, _request: CreateTempFileRequest) -> FsResult<OpenedTempFile> {
+            let temp = self.temp.lock().expect("temp probe mutex").take().expect("one temp owner");
+            let info = OpenedFileInfo::new(
+                self.properties.info().id().clone(),
+                Path::parse("/recovery-session").expect("valid logical path"),
+            )
+            .with_metadata(FileMetadata::new(FileKind::File));
+            Ok(OpenedTempFile::new(info, temp))
+        }
+    }
+
     /// Cleanup-only sessions reject persist while preserving cleanup access.
     #[test]
     fn test_recovery_session_rejects_persist_and_retains_cleanup() {
@@ -1868,7 +2046,7 @@ mod tests {
         assert_eq!(FsErrorKind::InvalidState, failure.error().kind());
         assert_eq!(FsOperation::PersistTemp, failure.error().operation());
         assert_eq!(Some("local-file"), failure.error().provider());
-        assert_eq!(Some(FsEffectState::PartiallyApplied), failure.error().effect_state());
+        assert_eq!(Some(FsEffectState::Unchanged), failure.error().effect_state());
         assert!(failure.error().to_string().contains("permits cleanup only"));
         temporary.cleanup().expect("retained cleanup authority");
     }
@@ -1886,7 +2064,7 @@ mod tests {
         assert_eq!(FsErrorKind::InvalidState, failure.error().kind());
         assert_eq!(FsOperation::KeepTemp, failure.error().operation());
         assert_eq!(Some("local-file"), failure.error().provider());
-        assert_eq!(Some(FsEffectState::PartiallyApplied), failure.error().effect_state());
+        assert_eq!(Some(FsEffectState::Unchanged), failure.error().effect_state());
         assert!(failure.error().to_string().contains("permits cleanup only"));
         temporary.cleanup().expect("retained cleanup authority");
     }
@@ -1966,6 +2144,58 @@ mod tests {
             }
             recovery.cleanup().expect("the same session retries cleanup");
             assert_eq!(0, std::fs::read_dir(root.path()).expect("parent listing").count());
+        }
+    }
+
+    /// Directory recovery refreshes shared limits before its native owner is
+    /// dropped, so Drop uses the latest cleanup snapshot exactly once.
+    #[test]
+    fn test_temp_directory_projection_recovery_drop_refreshes_cleanup_limits() {
+        for (tighten, limits) in [
+            (true, LocalTempCleanupResourceLimits::new(0, 16, 4_096, Duration::from_secs(30))),
+            (false, LocalTempCleanupResourceLimits::new(4, 16, 4_096, Duration::from_secs(30))),
+        ] {
+            let root = tempfile::tempdir().expect("fixture root");
+            let initial_max_entries = if tighten { 4 } else { 0 };
+            let control = LocalTempCleanupControl::new(Some(LocalTempCleanupResourceLimits::new(
+                initial_max_entries,
+                16,
+                4_096,
+                Duration::from_secs(30),
+            )));
+            let spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded())
+                .expect("local SPI")
+                .with_temp_cleanup_control(control.clone());
+            let filesystem = FileSystem::from_spi(spi).expect("facade");
+            let parent = crate::host_path_to_logical(root.path()).expect("host parent");
+            FAIL_NEXT_TEMP_PROJECTION.with(|failed| failed.set(true));
+            let mut failure = filesystem
+                .create_temp_directory(TempOptions::default().with_parent(Some(parent)))
+                .expect_err("directory projection should fail");
+            let recovery = failure.take_recovery().expect("cleanup recovery owner");
+            let sandbox = std::fs::read_dir(root.path())
+                .expect("fixture listing")
+                .next()
+                .expect("created sandbox")
+                .expect("sandbox entry")
+                .path();
+            let native_directory = std::fs::read_dir(&sandbox)
+                .expect("sandbox listing")
+                .next()
+                .expect("created native directory")
+                .expect("native directory entry")
+                .path();
+            std::fs::write(native_directory.join("entry"), b"payload").expect("native child");
+            control.set_limits(Some(limits));
+            drop(recovery);
+
+            if tighten {
+                assert!(native_directory.exists(), "tightened budget preserves the directory");
+                assert!(sandbox.exists(), "tightened budget preserves its sandbox");
+            } else {
+                assert!(!native_directory.exists(), "relaxed budget removes the directory");
+                assert!(!sandbox.exists(), "relaxed budget removes its sandbox");
+            }
         }
     }
 
