@@ -1897,6 +1897,7 @@ mod tests {
 
     struct RecoveryRequestProbe {
         inner: LocalTempRecoverySpi,
+        calls: Arc<Mutex<Vec<FsOperation>>>,
         expected_operation: FsOperation,
         expected_state: PersistFailureState,
         expected_target: PathBuf,
@@ -1909,6 +1910,7 @@ mod tests {
 
     impl TempResourceSpi for RecoveryRequestProbe {
         fn persist(&mut self, request: PersistRequest<'_>) -> Result<PersistOutcome, SpiPersistFailure> {
+            self.calls.lock().expect("recovery probe calls").push(FsOperation::PersistTemp);
             let result = self.inner.persist(request);
             assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
             assert_target_unchanged(&self.expected_target, self.original_target.as_deref());
@@ -1923,6 +1925,7 @@ mod tests {
         }
 
         fn keep(&mut self) -> Result<PersistOutcome, SpiPersistFailure> {
+            self.calls.lock().expect("recovery probe calls").push(FsOperation::KeepTemp);
             let result = self.inner.keep();
             assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
             assert_target_unchanged(&self.expected_target, self.original_target.as_deref());
@@ -2069,11 +2072,13 @@ mod tests {
                 FsOperation::PersistTemp
             };
             let expected_state = cleanup_state;
+            let calls = Arc::new(Mutex::new(Vec::new()));
             let properties = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded())
                 .expect("local SPI")
                 .properties();
             let probe = RecoveryRequestProbe {
                 inner: recovery,
+                calls: Arc::clone(&calls),
                 expected_operation: operation,
                 expected_state,
                 expected_target: if keep { generated_keep_target } else { target_native },
@@ -2102,6 +2107,7 @@ mod tests {
                     .persist(&target, PersistOptions::default())
                     .expect_err("persist must be rejected at the SPI");
             }
+            assert_eq!(vec![operation], *calls.lock().expect("recovery probe calls"));
         }
     }
 
