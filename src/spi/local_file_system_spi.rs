@@ -1668,6 +1668,9 @@ impl LocalFileSystemSpi {
 mod tests {
     use std::error::Error;
     use std::num::NonZeroUsize;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use qubit_fs::FileSystem;
@@ -1682,9 +1685,14 @@ mod tests {
     use qubit_fs::error::FsErrorKind;
     use qubit_fs::error::FsOperation;
     use qubit_fs::metadata::FileKind;
+    use qubit_fs::metadata::FileMetadata;
     use qubit_fs::metadata::FileSystemId;
+    use qubit_fs::metadata::FileSystemInfo;
+    use qubit_fs::metadata::OpenedFileInfo;
     use qubit_fs::path::Path;
     use qubit_fs::path::Path as LogicalPath;
+    use qubit_fs::path::PathConstraints;
+    use qubit_fs::path::PathSemantics;
     use qubit_fs::read::ReadOptions;
     use qubit_fs::spi::CreateTempDirectoryRequest;
     use qubit_fs::spi::CreateTempFileRequest;
@@ -1696,6 +1704,8 @@ mod tests {
     use qubit_fs::spi::ProviderProperties;
     use qubit_fs::spi::StatRequest;
     use qubit_fs::spi::StatResponse;
+    use qubit_fs::temp::PersistFailureState;
+    use qubit_fs::temp::PersistOptions;
     use qubit_fs::temp::TempOptions;
     use qubit_fs::write::WriteOptions;
     use qubit_local_files::LocalFileSystem;
@@ -1708,6 +1718,7 @@ mod tests {
 
     use super::FAIL_NEXT_TEMP_PROJECTION;
     use super::LocalFileSystemSpi;
+    use super::LocalTempRecoverySpi;
     use super::native_option_call_recording::NativeOptionCall;
     use super::native_option_call_recording::take as take_native_option_calls;
     use crate::LocalTempCleanupControl;
@@ -1733,19 +1744,36 @@ mod tests {
     /// A namespace request reaches the SPI and is rejected without a path.
     #[test]
     fn test_list_namespace_option_rejection_retains_request_context() {
-        struct DirectListErrorProbe(LocalFileSystemSpi);
+        struct DirectListErrorProbe {
+            inner: LocalFileSystemSpi,
+            list_called: Arc<AtomicBool>,
+        }
 
         impl FileSystemSpi for DirectListErrorProbe {
             fn properties(&self) -> ProviderProperties {
-                self.0.properties()
+                let local = self.inner.properties();
+                ProviderProperties::new(
+                    FileSystemInfo::new(
+                        local.info().id().clone(),
+                        local.info().provider_id(),
+                        PathSemantics::ObjectKey,
+                    ),
+                    local.operations(),
+                    local.declared_capabilities(),
+                    *local.limits(),
+                    PathConstraints::either(),
+                    local.symlink_policy(),
+                )
+                .expect("flat probe properties")
             }
 
             fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
-                self.0.stat(request)
+                self.inner.stat(request)
             }
 
             fn list(&self, request: ListRequest<'_>) -> FsResult<qubit_fs::spi::OpenedDirectoryStream> {
-                let direct_result = self.0.list(request);
+                self.list_called.store(true, Ordering::SeqCst);
+                let direct_result = self.inner.list(request);
                 if let Err(error) = &direct_result {
                     assert_eq!(FsErrorKind::InvalidOptions, error.kind());
                     assert_eq!(FsOperation::List, error.operation());
@@ -1760,20 +1788,107 @@ mod tests {
         }
 
         let inner = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
-        let spi = DirectListErrorProbe(inner);
+        let list_called = Arc::new(AtomicBool::new(false));
+        let spi = DirectListErrorProbe {
+            inner,
+            list_called: Arc::clone(&list_called),
+        };
         let scope = ListScope::Namespace;
         let filesystem = FileSystem::from_spi(spi).expect("facade");
         let error = filesystem
-            .list(&scope, qubit_fs::directory::ListOptions::default())
+            .list(
+                &scope,
+                qubit_fs::directory::ListOptions::default()
+                    .with_recursive(true)
+                    .with_max_depth(None),
+            )
             .expect_err("local listing requires a directory path");
 
         assert_eq!(FsErrorKind::InvalidOptions, error.kind());
         assert_eq!(FsOperation::List, error.operation());
         assert_eq!(None, error.path());
         assert_eq!(Some("local-file"), error.provider());
-        assert_eq!(None, error.effect_state());
+        assert!(
+            list_called.load(Ordering::SeqCst),
+            "the facade must dispatch this request to the SPI: {error}"
+        );
+        assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
         assert!(error.to_string().contains("requires a directory path"));
         assert!(error.source().is_none(), "option rejection has no wrapped cause");
+    }
+
+    struct RecoverySessionProbe {
+        inner: LocalFileSystemSpi,
+    }
+
+    impl FileSystemSpi for RecoverySessionProbe {
+        fn properties(&self) -> ProviderProperties {
+            self.inner.properties()
+        }
+
+        fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
+            self.inner.stat(request)
+        }
+
+        fn create_temp_file(&self, _request: CreateTempFileRequest) -> FsResult<OpenedTempFile> {
+            let owner = LocalFileSystem::host()
+                .expect("host filesystem")
+                .create_temp_file()
+                .expect("native temporary file");
+            let info = OpenedFileInfo::new(
+                self.inner.properties().info().id().clone(),
+                Path::parse("/recovery-session").expect("valid logical path"),
+            )
+            .with_metadata(FileMetadata::new(FileKind::File));
+            Ok(OpenedTempFile::new(
+                info,
+                Box::new(LocalTempRecoverySpi::file(owner, false, "local-file".to_owned())),
+            ))
+        }
+    }
+
+    fn recovery_session_filesystem() -> FileSystem {
+        let inner = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
+        FileSystem::from_spi(RecoverySessionProbe { inner }).expect("facade")
+    }
+
+    /// Cleanup-only sessions reject persist while preserving cleanup access.
+    #[test]
+    fn test_recovery_session_rejects_persist_and_retains_cleanup() {
+        let filesystem = recovery_session_filesystem();
+        let mut temporary = filesystem
+            .create_temp_file(TempOptions::default())
+            .expect("recovery-backed temporary file");
+        let target = Path::parse("/published").expect("valid target");
+
+        let failure = temporary
+            .persist(&target, PersistOptions::default())
+            .expect_err("cleanup-only session must reject persist");
+        assert_eq!(PersistFailureState::NotPublishedSourceCleanupRequired, failure.state());
+        assert_eq!(FsErrorKind::InvalidState, failure.error().kind());
+        assert_eq!(FsOperation::PersistTemp, failure.error().operation());
+        assert_eq!(Some("local-file"), failure.error().provider());
+        assert_eq!(Some(FsEffectState::PartiallyApplied), failure.error().effect_state());
+        assert!(failure.error().to_string().contains("permits cleanup only"));
+        temporary.cleanup().expect("retained cleanup authority");
+    }
+
+    /// Cleanup-only sessions reject keep while preserving cleanup access.
+    #[test]
+    fn test_recovery_session_rejects_keep_and_retains_cleanup() {
+        let filesystem = recovery_session_filesystem();
+        let mut temporary = filesystem
+            .create_temp_file(TempOptions::default())
+            .expect("recovery-backed temporary file");
+
+        let failure = temporary.keep().expect_err("cleanup-only session must reject keep");
+        assert_eq!(PersistFailureState::NotPublishedSourceCleanupRequired, failure.state());
+        assert_eq!(FsErrorKind::InvalidState, failure.error().kind());
+        assert_eq!(FsOperation::KeepTemp, failure.error().operation());
+        assert_eq!(Some("local-file"), failure.error().provider());
+        assert_eq!(Some(FsEffectState::PartiallyApplied), failure.error().effect_state());
+        assert!(failure.error().to_string().contains("permits cleanup only"));
+        temporary.cleanup().expect("retained cleanup authority");
     }
 
     /// Public temporary creation retains native ownership when logical path
