@@ -16,12 +16,25 @@ use qubit_local_files::LocalTempRecovery;
 
 /// Native temporary owner retained directly when path projection fails.
 pub enum LocalTempOwner {
-    /// File cleanup authority.
-    File(LocalTempFile),
-    /// Directory cleanup authority and its shared cleanup control.
-    Directory(LocalTempDirectory),
-    /// Recovery authority returned by a native partial-creation failure.
-    Recovery(LocalTempRecovery),
+    /// Owns a native temporary file while the SPI retains cleanup authority.
+    File(
+        /// Native file owner whose cleanup can be retried after projection
+        /// failure.
+        LocalTempFile,
+    ),
+    /// Owns a native temporary directory together with its shared cleanup
+    /// control.
+    Directory(
+        /// Native directory owner and its shared cleanup control.
+        LocalTempDirectory,
+    ),
+    /// Retains recovery state returned after native partial creation for later
+    /// cleanup.
+    Recovery(
+        /// Recovery object that preserves cleanup responsibilities from the
+        /// failed create.
+        LocalTempRecovery,
+    ),
 }
 
 impl LocalTempOwner {
@@ -35,11 +48,11 @@ impl LocalTempOwner {
     }
 
     /// Retries cleanup while preserving this owner after failure.
-    pub(in crate::spi) fn cleanup(&mut self) -> Result<(), LocalFileError> {
+    pub(in crate::spi) fn cleanup(&mut self) -> Result<(), Box<LocalFileError>> {
         match self {
-            Self::File(owner) => owner.cleanup(),
-            Self::Directory(owner) => owner.cleanup(),
-            Self::Recovery(owner) => owner.cleanup(),
+            Self::File(owner) => owner.cleanup().map_err(Box::new),
+            Self::Directory(owner) => owner.cleanup().map_err(Box::new),
+            Self::Recovery(owner) => owner.cleanup().map_err(Box::new),
         }
     }
 }

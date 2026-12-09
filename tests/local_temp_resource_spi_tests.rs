@@ -740,7 +740,10 @@ fn test_copy_failure_maps_created_parent_without_published_target() {
         assert!(!parent.join("child").exists(), "later parent components remain absent");
         assert!(!target.exists(), "the requested destination was never published");
         assert!(source.exists(), "the source remains intact");
-        assert_eq!(b"payload".as_slice(), std::fs::read(&source).expect("copy source remains readable"));
+        assert_eq!(
+            b"payload".as_slice(),
+            std::fs::read(&source).expect("copy source remains readable")
+        );
     });
 }
 

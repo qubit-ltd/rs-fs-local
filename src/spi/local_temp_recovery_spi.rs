@@ -22,9 +22,9 @@ use qubit_local_files::LocalTempFile;
 use qubit_local_files::LocalTempRecovery;
 use qubit_local_files::path::LocalFileSystemScope;
 
-use crate::path::local_path_mapper;
 use crate::LocalTempCleanupControl;
 use crate::LocalTempCleanupResourceLimits;
+use crate::path::local_path_mapper;
 use crate::spi::error_mapper;
 use crate::spi::internal::LocalTempOwner;
 
@@ -192,7 +192,7 @@ impl TempResourceSpi for LocalTempRecoverySpi {
                 operation,
             );
             let mapped = error_mapper::map_without_path(
-                error,
+                *error,
                 operation,
                 "temporary creation recovery cleanup failed",
                 &self.provider_id,

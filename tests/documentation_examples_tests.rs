@@ -512,10 +512,9 @@ fn toml_path(path: &Path) -> String {
 fn candidate_lock_package(root: &Path, package: &str) -> serde_json::Value {
     let source = fs::read_to_string(root.join("Cargo.lock")).expect("read checked-in lockfile");
     let lock: toml::Value = toml::from_str(&source).expect("parse checked-in lockfile");
-    let lock: serde_json::Value = serde_json::from_str(
-        &serde_json::to_string(&lock).expect("serialize candidate lockfile"),
-    )
-    .expect("parse candidate lockfile identity");
+    let lock: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&lock).expect("serialize candidate lockfile"))
+            .expect("parse candidate lockfile identity");
     lock["package"]
         .as_array()
         .expect("lockfile package list")
@@ -531,8 +530,7 @@ fn candidate_lock_package(root: &Path, package: &str) -> serde_json::Value {
 }
 
 fn copy_candidate_lockfile(root: &Path, workspace: &Path, manifest: &toml::Value) {
-    fs::copy(root.join("Cargo.lock"), workspace.join("Cargo.lock"))
-        .expect("seed profile with candidate lockfile");
+    fs::copy(root.join("Cargo.lock"), workspace.join("Cargo.lock")).expect("seed profile with candidate lockfile");
     let lock_path = workspace.join("Cargo.lock");
     let source = fs::read_to_string(&lock_path).expect("read seeded candidate lockfile");
     let mut lock: toml::Value = toml::from_str(&source).expect("parse seeded candidate lockfile");
@@ -595,8 +593,14 @@ fn validate_candidate_lock_graph(
         }
         let identity = (
             package["name"].as_str().expect("resolved package name").to_owned(),
-            package["version"].as_str().expect("resolved package version").to_owned(),
-            package.get("source").and_then(serde_json::Value::as_str).map(str::to_owned),
+            package["version"]
+                .as_str()
+                .expect("resolved package version")
+                .to_owned(),
+            package
+                .get("source")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
         );
         assert!(
             expected.contains(&identity),
@@ -808,7 +812,10 @@ fn test_readme_and_user_guide_examples_compile() {
     let spi = if spi_candidate_root.is_some() {
         dependency_spec(root, &package["dependencies"]["qubit-spi"])
     } else {
-        format!("{{ version = \"{}\" }}", package["dependencies"]["qubit-spi"]["version"].as_str().unwrap())
+        format!(
+            "{{ version = \"{}\" }}",
+            package["dependencies"]["qubit-spi"]["version"].as_str().unwrap()
+        )
     };
     let documents = [
         "README.md",
@@ -850,10 +857,10 @@ fn test_readme_and_user_guide_examples_compile() {
         if let Some(path) = &io_candidate_root {
             candidate_sources.push(("qubit-io", path.clone()));
         }
-        if !profile.is_direct() {
-            if let Some(path) = &spi_candidate_root {
-                candidate_sources.push(("qubit-spi", path.clone()));
-            }
+        if !profile.is_direct()
+            && let Some(path) = &spi_candidate_root
+        {
+            candidate_sources.push(("qubit-spi", path.clone()));
         }
         for (package, path) in candidate_sources {
             patches.push(format!("{package} = {{ path = \"{}\" }}", toml_path(&path)));
@@ -1074,8 +1081,16 @@ fn test_readme_and_user_guide_examples_compile() {
             );
         }
         for (name, candidate_root, locked_version) in [
-            ("qubit-io", io_candidate_root.as_ref(), candidate_lock_package(root, "qubit-io")),
-            ("qubit-spi", spi_candidate_root.as_ref(), candidate_lock_package(root, "qubit-spi")),
+            (
+                "qubit-io",
+                io_candidate_root.as_ref(),
+                candidate_lock_package(root, "qubit-io"),
+            ),
+            (
+                "qubit-spi",
+                spi_candidate_root.as_ref(),
+                candidate_lock_package(root, "qubit-spi"),
+            ),
         ] {
             if name == "qubit-spi" && profile.is_direct() {
                 continue;
@@ -1100,8 +1115,14 @@ fn test_readme_and_user_guide_examples_compile() {
                     resolved["source"].as_str().unwrap().starts_with("registry+"),
                     "{name} registry source"
                 );
-                assert_eq!(resolved["version"], locked_version["version"], "{name} candidate lock identity version");
-                assert_eq!(resolved["source"], locked_version["source"], "{name} candidate lock identity source");
+                assert_eq!(
+                    resolved["version"], locked_version["version"],
+                    "{name} candidate lock identity version"
+                );
+                assert_eq!(
+                    resolved["source"], locked_version["source"],
+                    "{name} candidate lock identity source"
+                );
             }
         }
         let package_id = graph["packages"]
