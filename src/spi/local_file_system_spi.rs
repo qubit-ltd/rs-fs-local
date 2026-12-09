@@ -1943,9 +1943,11 @@ mod tests {
 
     fn assert_target_unchanged(target: &std::path::Path, contents: Option<&[u8]>) {
         match contents {
-            Some(contents) => assert_eq!(contents, std::fs::read(target).unwrap_or_else(|error| {
-                panic!("target {} probe failed: {error}", target.display())
-            })),
+            Some(contents) => assert_eq!(
+                contents,
+                std::fs::read(target)
+                    .unwrap_or_else(|error| { panic!("target {} probe failed: {error}", target.display()) })
+            ),
             None => match std::fs::read(target) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => panic!("target probe failed: {error}"),
