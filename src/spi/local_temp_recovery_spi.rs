@@ -20,6 +20,7 @@ use qubit_fs::temp::PersistOutcome;
 use qubit_local_files::LocalTempDirectory;
 use qubit_local_files::LocalTempFile;
 use qubit_local_files::LocalTempRecovery;
+use qubit_local_files::outcome::LocalTempSourceState;
 use qubit_local_files::path::LocalFileSystemScope;
 
 use crate::LocalTempCleanupControl;
@@ -27,6 +28,7 @@ use crate::LocalTempCleanupResourceLimits;
 use crate::path::local_path_mapper;
 use crate::spi::error_mapper;
 use crate::spi::internal::LocalTempOwner;
+use crate::spi::local_temp_resource_spi::cleanup_error;
 
 /// Cleanup-only provider session for a partially created temporary object.
 pub(crate) struct LocalTempRecoverySpi {
@@ -130,10 +132,20 @@ impl LocalTempRecoverySpi {
     /// # Parameters
     /// - `operation`: Publication operation to report in the failure.
     fn publication_rejection(&self, operation: FsOperation) -> SpiPersistFailure {
-        let state = if self.owner.is_some() {
-            PersistFailureState::NotPublishedSourceCleanupRequired
-        } else {
-            PersistFailureState::NotPublishedSourceReleased
+        let source = match self.owner.as_ref().and_then(LocalTempOwner::source_state) {
+            Some(source) => source,
+            None if self.owner.is_some() => LocalTempSourceState::Indeterminate,
+            None => LocalTempSourceState::Released,
+        };
+        let state = match source {
+            LocalTempSourceState::Indeterminate => {
+                PersistFailureState::NotPublishedSourceIndeterminate
+            }
+            LocalTempSourceState::Released => PersistFailureState::NotPublishedSourceReleased,
+            LocalTempSourceState::Owned | LocalTempSourceState::CleanupRequired => {
+                PersistFailureState::NotPublishedSourceCleanupRequired
+            }
+            _ => PersistFailureState::NotPublishedSourceIndeterminate,
         };
         SpiPersistFailure::new(
             FsError::new(
@@ -204,12 +216,20 @@ impl TempResourceSpi for LocalTempRecoverySpi {
                 owner.path(),
                 operation,
             );
-            let mapped = error_mapper::map_without_path(
-                *error,
-                operation,
-                "temporary creation recovery cleanup failed",
-                &self.provider_id,
-            );
+            let mapped = match owner.source_state() {
+                Some(source) => cleanup_error(
+                    *error,
+                    source,
+                    "temporary creation recovery cleanup failed",
+                    &self.provider_id,
+                ),
+                None => error_mapper::map_without_path(
+                    *error,
+                    operation,
+                    "temporary creation recovery cleanup failed",
+                    &self.provider_id,
+                ),
+            };
             match logical {
                 Ok(path) => mapped.with_path(path),
                 Err(_) => mapped,

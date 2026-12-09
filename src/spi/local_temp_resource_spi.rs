@@ -893,7 +893,7 @@ fn logical_persist_error(error: FsError) -> SpiPersistFailure {
 /// # Returns
 ///
 /// A facade cleanup error.
-fn cleanup_error(
+pub(super) fn cleanup_error(
     error: LocalFileError,
     source: LocalTempSourceState,
     message: &'static str,

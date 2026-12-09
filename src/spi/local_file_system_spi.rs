@@ -1719,6 +1719,7 @@ mod tests {
     use qubit_local_files::options::LocalDeleteOptions;
     use qubit_local_files::options::LocalListOptions;
     use qubit_local_files::options::LocalTempCleanupLimits;
+    use qubit_local_files::options::LocalTempFileOptions;
     use qubit_local_files::outcome::LocalCopyFailure;
     use qubit_local_files::test_support::install_test_fault;
 
@@ -1899,32 +1900,59 @@ mod tests {
         expected_operation: FsOperation,
         expected_state: PersistFailureState,
         expected_target: PathBuf,
-        original_target: Vec<u8>,
+        original_target: Option<Vec<u8>>,
+        surviving_entries: Vec<(PathBuf, Vec<u8>)>,
+        retry_cleanup: bool,
     }
 
     impl TempResourceSpi for RecoveryRequestProbe {
         fn persist(&mut self, request: PersistRequest<'_>) -> Result<PersistOutcome, SpiPersistFailure> {
             let result = self.inner.persist(request);
             assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
-            assert_eq!(
-                self.original_target,
-                std::fs::read(&self.expected_target).expect("target remains present")
-            );
+            assert_target_unchanged(&self.expected_target, self.original_target.as_deref());
+            assert_surviving_entries(&self.surviving_entries);
+            if self.retry_cleanup {
+                self.inner
+                    .cleanup()
+                    .expect("retained cleanup owner retries successfully");
+            }
             result
         }
 
         fn keep(&mut self) -> Result<PersistOutcome, SpiPersistFailure> {
             let result = self.inner.keep();
             assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
-            assert_eq!(
-                self.original_target,
-                std::fs::read(&self.expected_target).expect("target remains present")
-            );
+            assert_target_unchanged(&self.expected_target, self.original_target.as_deref());
+            assert_surviving_entries(&self.surviving_entries);
+            if self.retry_cleanup {
+                self.inner
+                    .cleanup()
+                    .expect("retained cleanup owner retries successfully");
+            }
             result
         }
 
         fn cleanup(&mut self) -> FsResult<()> {
             self.inner.cleanup()
+        }
+    }
+
+    fn assert_target_unchanged(target: &std::path::Path, contents: Option<&[u8]>) {
+        match contents {
+            Some(contents) => assert_eq!(
+                contents,
+                std::fs::read(target).expect("target remains present")
+            ),
+            None => assert!(!target.exists(), "released keep target remains absent"),
+        }
+    }
+
+    fn assert_surviving_entries(entries: &[(PathBuf, Vec<u8>)]) {
+        for (path, contents) in entries {
+            assert_eq!(
+                contents,
+                &std::fs::read(path).expect("surviving entry remains present")
+            );
         }
     }
 
@@ -1950,13 +1978,55 @@ mod tests {
     /// ownership before facade lifecycle state can normalize the failure.
     #[test]
     fn test_recovery_session_persist_and_keep_report_owner_state_at_spi_return() {
-        for (keep, cleanup_state, fail_cleanup) in [
-            (false, PersistFailureState::NotPublishedSourceCleanupRequired, false),
-            (true, PersistFailureState::NotPublishedSourceCleanupRequired, false),
-            (false, PersistFailureState::NotPublishedSourceCleanupRequired, true),
-            (true, PersistFailureState::NotPublishedSourceCleanupRequired, true),
-            (false, PersistFailureState::NotPublishedSourceReleased, false),
-            (true, PersistFailureState::NotPublishedSourceReleased, false),
+        for (keep, cleanup_state, fail_cleanup, replace_source) in [
+            (
+                false,
+                PersistFailureState::NotPublishedSourceCleanupRequired,
+                false,
+                false,
+            ),
+            (
+                true,
+                PersistFailureState::NotPublishedSourceCleanupRequired,
+                false,
+                false,
+            ),
+            (
+                false,
+                PersistFailureState::NotPublishedSourceCleanupRequired,
+                true,
+                false,
+            ),
+            (
+                true,
+                PersistFailureState::NotPublishedSourceCleanupRequired,
+                true,
+                false,
+            ),
+            (
+                false,
+                PersistFailureState::NotPublishedSourceIndeterminate,
+                false,
+                true,
+            ),
+            (
+                true,
+                PersistFailureState::NotPublishedSourceIndeterminate,
+                false,
+                true,
+            ),
+            (
+                false,
+                PersistFailureState::NotPublishedSourceReleased,
+                false,
+                false,
+            ),
+            (
+                true,
+                PersistFailureState::NotPublishedSourceReleased,
+                false,
+                false,
+            ),
         ] {
             let root = tempfile::tempdir().expect("fixture root");
             let target_native = root.path().join("published");
@@ -1964,17 +2034,46 @@ mod tests {
             let target = crate::host_path_to_logical(&target_native).expect("logical target");
             let owner = LocalFileSystem::host()
                 .expect("host filesystem")
-                .create_temp_file()
+                .create_temp_file_with_options(
+                    &LocalTempFileOptions::new().with_parent(root.path()),
+                )
                 .expect("native temporary file");
+            let source = owner.path().to_path_buf();
+            let generated_keep_target = owner
+                .path()
+                .parent()
+                .expect("native temporary file parent")
+                .join(owner.path().file_name().expect("native temporary filename"));
+            let keep_sentinel = b"keep source remains unchanged";
+            std::fs::write(&generated_keep_target, keep_sentinel).expect("keep target sentinel");
+            let mut surviving_entries = Vec::new();
             let mut recovery = LocalTempRecoverySpi::file(owner, false, "local-file".to_owned());
             if fail_cleanup {
                 let cleanup_fault = install_test_fault("temp-file-sandbox-remove").expect("cleanup fault");
-                let _cleanup_error = recovery
+                let cleanup_error = recovery
                     .cleanup()
                     .expect_err("injected sandbox removal failure retains owner");
+                assert_eq!(FsOperation::CleanupTemp, cleanup_error.operation());
+                assert!(
+                    cleanup_error.source().is_some(),
+                    "native cleanup cause is preserved"
+                );
                 drop(cleanup_fault);
             } else if cleanup_state == PersistFailureState::NotPublishedSourceReleased {
                 recovery.cleanup().expect("cleanup releases this recovery owner");
+            } else if replace_source {
+                let moved = root.path().join("moved-source");
+                std::fs::rename(&source, &moved).expect("move original source");
+                std::fs::write(&source, b"replacement survives").expect("install replacement");
+                let cleanup_error = recovery.cleanup().expect_err("identity loss rejects cleanup");
+                assert_eq!(FsOperation::CleanupTemp, cleanup_error.operation());
+                assert!(
+                    cleanup_error.source().is_some(),
+                    "native cleanup cause is preserved"
+                );
+                assert_eq!(Some(FsEffectState::Unchanged), cleanup_error.effect_state());
+                surviving_entries.push((source.clone(), b"replacement survives".to_vec()));
+                surviving_entries.push((moved, keep_sentinel.to_vec()));
             }
             let operation = if keep {
                 FsOperation::KeepTemp
@@ -1989,8 +2088,26 @@ mod tests {
                 inner: recovery,
                 expected_operation: operation,
                 expected_state,
-                expected_target: target_native,
-                original_target: b"unchanged".to_vec(),
+                expected_target: if keep {
+                    generated_keep_target
+                } else {
+                    target_native
+                },
+                original_target: if keep {
+                    if replace_source {
+                        Some(b"replacement survives".to_vec())
+                    } else if fail_cleanup
+                        || cleanup_state == PersistFailureState::NotPublishedSourceReleased
+                    {
+                        None
+                    } else {
+                        Some(keep_sentinel.to_vec())
+                    }
+                } else {
+                    Some(b"unchanged".to_vec())
+                },
+                surviving_entries,
+                retry_cleanup: fail_cleanup,
             };
             let filesystem = FileSystem::from_spi(RecoveryRequestFilesystemProbe {
                 properties,
