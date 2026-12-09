@@ -26,6 +26,7 @@ use crate::path::local_path_mapper;
 use crate::LocalTempCleanupControl;
 use crate::LocalTempCleanupResourceLimits;
 use crate::spi::error_mapper;
+use crate::spi::internal::LocalTempOwner;
 
 /// Cleanup-only provider session for a partially created temporary object.
 pub(crate) struct LocalTempRecoverySpi {
@@ -37,47 +38,6 @@ pub(crate) struct LocalTempRecoverySpi {
     provider_id: String,
     /// Shared limits refreshed before each retained directory cleanup.
     cleanup_control: Option<LocalTempCleanupControl>,
-}
-
-/// Native temporary owner retained directly when path projection fails.
-enum LocalTempOwner {
-    /// File cleanup authority.
-    File(LocalTempFile),
-    /// Directory cleanup authority and its shared cleanup control.
-    Directory(LocalTempDirectory),
-    /// Recovery authority returned by a native partial-creation failure.
-    Recovery(LocalTempRecovery),
-}
-
-impl LocalTempOwner {
-    /// Returns the retained native diagnostic path.
-    ///
-    /// # Returns
-    /// The path owned by the active native file, directory, or recovery
-    /// handle. The path is diagnostic; cleanup authority remains in `self`.
-    fn path(&self) -> &std::path::Path {
-        match self {
-            Self::File(owner) => owner.path(),
-            Self::Directory(owner) => owner.path(),
-            Self::Recovery(owner) => owner.path(),
-        }
-    }
-
-    /// Retries cleanup while preserving this owner after failure.
-    ///
-    /// # Returns
-    /// `Ok(())` after the native resource is removed.
-    ///
-    /// # Errors
-    /// Returns the native cleanup error and leaves the owner available for a
-    /// later retry.
-    fn cleanup(&mut self) -> Result<(), qubit_local_files::LocalFileError> {
-        match self {
-            Self::File(owner) => owner.cleanup(),
-            Self::Directory(owner) => owner.cleanup(),
-            Self::Recovery(owner) => owner.cleanup(),
-        }
-    }
 }
 
 impl LocalTempRecoverySpi {

@@ -1737,8 +1737,8 @@ mod tests {
     fn test_direct_stat_path_conversion_failure_retains_request_context_and_known_effect() {
         let spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
         let path = Path::parse("/%2F").expect("escaped separator path parses");
-        let cause = spi.native_path(&path).expect_err("native conversion rejects separator");
-        let error = spi.request_error(cause, FsOperation::Stat, Some(&path));
+        let filesystem = FileSystem::from_spi(spi).expect("facade");
+        let error = filesystem.stat(&path).expect_err("native conversion rejects separator");
 
         assert_eq!(FsErrorKind::InvalidPath, error.kind());
         assert_eq!(FsOperation::Stat, error.operation());
@@ -1749,26 +1749,23 @@ mod tests {
         assert!(error.source().is_some(), "the native conversion reason is retained");
     }
 
-    /// Direct option rejection keeps its request context and unchanged effect.
+    /// A namespace request reaches the SPI and is rejected without a path.
     #[test]
-    fn test_direct_list_option_rejection_retains_request_context_and_known_effect() {
+    fn test_list_namespace_option_rejection_retains_request_context() {
         let spi = LocalFileSystemSpi::new(crate::LocalResourcePolicy::unbounded()).expect("local SPI");
-        let path = Path::root();
-        let error = spi.request_error(
-            qubit_fs::error::FsError::new(
-                FsErrorKind::InvalidOptions,
-                FsOperation::List,
-                "local adapter does not support listing literal-prefix filters",
-            ),
-            FsOperation::List,
-            Some(&path),
-        );
+        let scope = ListScope::Namespace;
+        let filesystem = FileSystem::from_spi(spi).expect("facade");
+        let error = filesystem
+            .list(&scope, qubit_fs::directory::ListOptions::default())
+            .expect_err("local listing requires a directory path");
 
+        assert_eq!(FsErrorKind::InvalidOptions, error.kind());
         assert_eq!(FsOperation::List, error.operation());
-        assert_eq!(Some(&path), error.path());
+        assert_eq!(None, error.path());
         assert_eq!(Some("local-file"), error.provider());
-        assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
-        assert!(error.to_string().contains("literal-prefix"));
+        assert_eq!(None, error.effect_state());
+        assert!(error.to_string().contains("requires a directory path"));
+        assert!(error.source().is_none(), "option rejection has no wrapped cause");
     }
 
     /// Public temporary creation retains native ownership when logical path
