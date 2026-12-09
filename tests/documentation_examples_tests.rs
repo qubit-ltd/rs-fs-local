@@ -933,13 +933,13 @@ fn test_readme_and_user_guide_examples_compile() {
 
         copy_candidate_lockfile(root, workspace.path(), &parsed_manifest);
         let normalized = Command::new(env!("CARGO"))
-            .args(["metadata", "--offline", "--format-version", "1"])
+            .args(["metadata", "--format-version", "1"])
             .current_dir(workspace.path())
             .output()
-            .expect("normalize profile lock from candidate dependency choices offline");
+            .expect("normalize profile lock using Cargo's configured network policy");
         assert!(
             normalized.status.success(),
-            "{profile:?} profile lock normalization failed: {}",
+            "{profile:?} profile lock normalization failed while obtaining candidate-locked packages: {}",
             String::from_utf8_lossy(&normalized.stderr)
         );
         let normalized_graph: serde_json::Value =

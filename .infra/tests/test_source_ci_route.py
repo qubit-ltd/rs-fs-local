@@ -57,7 +57,7 @@ class SourceCiRouteTests(unittest.TestCase):
         selection = harness.split("fn test_readme_and_user_guide_examples_compile()", 1)[1]
         self.assertIn('candidate_source_root("QUBIT_IO_CANDIDATE_MANIFEST")', selection)
         self.assertIn('candidate_source_root("QUBIT_SPI_CANDIDATE_MANIFEST")', selection)
-        self.assertIn('args(["metadata", "--offline", "--format-version", "1"])', selection)
+        self.assertIn('args(["metadata", "--format-version", "1"])', selection)
         self.assertIn('args(["metadata", "--locked", "--format-version", "1"])', selection)
         self.assertIn("validate_candidate_lock_graph(", selection)
         self.assertIn("&normalized_graph", selection)
