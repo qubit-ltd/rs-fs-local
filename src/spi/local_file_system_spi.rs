@@ -1910,7 +1910,10 @@ mod tests {
 
     impl TempResourceSpi for RecoveryRequestProbe {
         fn persist(&mut self, request: PersistRequest<'_>) -> Result<PersistOutcome, SpiPersistFailure> {
-            self.calls.lock().expect("recovery probe calls").push(FsOperation::PersistTemp);
+            self.calls
+                .lock()
+                .expect("recovery probe calls")
+                .push(FsOperation::PersistTemp);
             let result = self.inner.persist(request);
             assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
             assert_target_unchanged(&self.expected_target, self.original_target.as_deref());
@@ -1925,7 +1928,10 @@ mod tests {
         }
 
         fn keep(&mut self) -> Result<PersistOutcome, SpiPersistFailure> {
-            self.calls.lock().expect("recovery probe calls").push(FsOperation::KeepTemp);
+            self.calls
+                .lock()
+                .expect("recovery probe calls")
+                .push(FsOperation::KeepTemp);
             let result = self.inner.keep();
             assert_recovery_request_failure(&result, self.expected_operation, self.expected_state);
             assert_target_unchanged(&self.expected_target, self.original_target.as_deref());

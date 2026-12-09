@@ -233,9 +233,7 @@ fn test_partial_temp_creation_recovery_survives_cleanup_retry() {
             })
             .collect();
         assert_eq!(
-            [sentinel.to_os_string()]
-                .into_iter()
-                .collect::<BTreeSet<_>>(),
+            [sentinel.to_os_string()].into_iter().collect::<BTreeSet<_>>(),
             remaining_entries,
             "cleanup retry should remove every partial resource entry"
         );
