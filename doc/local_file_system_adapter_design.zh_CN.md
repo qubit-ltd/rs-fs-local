@@ -453,10 +453,10 @@ Adapter 先把原生错误持有的资源放回 session slot，再构造可移�
 显式 cleanup 报告错误，Drop 是 best effort。适配层可通过独立共享 control 配置 native
 临时目录清理上限；普通删除预算不代表全部生命周期操作的总配额。
 
-Registry provider 构造时的临时目录清理默认无界。每个 provider 实例固定为 Host 或 Rooted
-authority mode，其所有 resolution 都使用该模式。使用 registry 时，可通过
+Registry provider 构造时会创建初始为 `None`（无界）的共享 cleanup control，可随时调整。每个
+provider 实例固定为 Host 或 Rooted authority mode，其所有 resolution 都使用该模式。使用 registry 时，可通过
 `LocalFileSystemProvider::temp_cleanup_control()` 获取该 provider 共用的 control。provider 的
-clone 和 control 的 clone 都共享同一配置，独立构造的 control 则互相隔离。直接创建 Host 或
+clone 和 control 的 clone 都共享同一配置；独立构造的 provider 各自拥有隔离的 control。直接创建 Host 或
 Rooted 门面时，可将 control
 传给 `LocalFileSystems::host_with_temp_cleanup` 或
 `LocalFileSystems::rooted_with_id_and_temp_cleanup`；直接构造 SPI 时，在创建 `FileSystem` 前调用
@@ -464,14 +464,18 @@ Rooted 门面时，可将 control
 
 临时目录 cleanup 使用 native 层独立于普通 `delete_file`/`delete_directory` 的上限。
 `LocalTempCleanupControl` 的 clone 共享配置，关联的 adapter 目录也共用该 control；`None` 表示
-native cleanup 无界。旧构造方法（包括 registry provider 构造）仍保持无界行为。adapter 在
-创建临时目录时使用当前上限，并在 `persist`、`keep`、显式 `cleanup` 和 `Drop` 前再次刷新，
+native cleanup 无界。构造时未提供 cleanup control 就不设置专用清理上限；提供 control 时，其共享配置可调整。
+adapter 在
+创建临时目录时会快照当前上限，并在 `persist`、`keep`、显式 `cleanup` 和 `Drop` 前再次刷新，
 因此更新 control 会影响
 之后会刷新上限的 adapter 操作；不会中断已经使用 native 快照的操作，native 内部清理重试也
 不会重新读取共享 control。显式 cleanup 失败后，只要源所有权仍可确认，就能在调整 control 后
 保留同一句柄重试。若源所有权已不确定，调整预算不能恢复 cleanup 权限。native `Drop` cleanup
 属于尽力而为，最多再尝试一次；它不保证清理成功，也不保证此前显式尝试与 Drop 共用一个总预算。
 详见[中文版用户指南的临时目录清理预算](user_guide.zh_CN.md#临时目录清理预算)。
+
+如果 native 工作开始后目录创建失败，恢复会话会保留该次创建尝试使用的清理上限。之后每次恢复清理重试，
+都会在使用自己的 native 快照前从共享 control 刷新上限。
 
 listing 到达所选深度后会正常结束，该 EOF 不表示更深层级也已完整扫描。
 

@@ -280,15 +280,20 @@ listing 深度是裁剪边界，不是完整性检查：请求根深度为零，
 
 ### 临时目录清理预算
 
-旧构造方法和 registry provider 的临时清理默认无界。需要限制临时目录树的工作量并保留恢复路径时，
-使用独立 cleanup control。control 的 clone 共享同一配置，因此关联目录会共同受影响。新建临时目录时会读取
+除非构造时传入带有限上限的 cleanup control，否则临时清理初始没有专用上限（`None`，即无界）。registry
+provider 自带的 control 初始为 `None`，可随时调整其共享配置。control 的 clone 共享同一配置，因此关联目录会共同受影响。
+新建临时目录时会读取
 当前上限；adapter 还会在 `persist`、`keep`、显式 `cleanup` 和 `Drop` 前重新读取 control，并更新 native
 目录上限。
 更新 control 会影响之后刷新上限的 adapter 操作；不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新
 读取共享 control。`None` 表示 native cleanup 无界。这些限制与普通递归删除预算互相独立。
 
-通过 registry 使用时，provider 构造时的临时清理默认无界。每个 provider 实例固定为 Host 或
-Rooted，且其所有 resolution 都使用该 authority mode。保留
+如果目录创建在 native 工作开始后失败，恢复会话会保留该次创建尝试使用的清理上限。之后每次恢复清理重试，
+都会在使用自己的 native 快照前从共享 control 刷新上限。
+
+通过 registry 使用时，provider 自带的 control 初始为 `None`，可通过共享 control 调整。每个 provider 实例
+固定为 Host 或 Rooted authority mode，且其所有 resolution 都使用该模式。provider clone 共享 control；独立构造的
+provider 各自拥有隔离的 control。保留
 `LocalFileSystemProvider::temp_cleanup_control()` 返回的 control，可调整其关联资源的清理预算，
 包括之后创建的 resolution；provider clone 和 control clone 共享这份配置。
 直接构造门面时，可把 control 传给 `LocalFileSystems::host_with_temp_cleanup` 或

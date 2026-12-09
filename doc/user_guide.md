@@ -293,10 +293,11 @@ native work starts retain their state and partial statistics.
 
 ### Temporary-directory cleanup budgets
 
-The original constructors and registry provider remain unbounded for temporary
-cleanup. Use the separate cleanup control when a temporary tree needs an
-explicit work budget and a recovery path. Clones share one setting across all
-associated directories. New temporary directories receive a snapshot of the
+Temporary cleanup starts without a cleanup-specific ceiling (`None`, or
+unbounded) unless construction supplies a cleanup control with limits. The
+registry provider's control starts at `None`; its shared setting can be changed
+at any time. Clones share one setting across all associated directories. New
+temporary directories receive a snapshot of the
 current limits at creation; the adapter reads the control again before
 `persist`, `keep`, explicit `cleanup`, and `Drop`. A control update affects
 subsequent adapter operations that refresh those limits; it does not interrupt
@@ -304,9 +305,16 @@ an operation already using its native snapshot, and native internal cleanup
 retries do not reread the shared control. `None` selects unbounded native
 cleanup. These limits are independent of ordinary recursive delete budgets.
 
+If directory creation fails after native work starts, its recovery session
+retains the cleanup limits used for that creation attempt. Each later recovery
+cleanup attempt refreshes from the shared control before using its own native
+snapshot.
+
 For registry use, provider construction starts with unbounded temporary
-cleanup. Each provider instance is fixed as Host or Rooted, and all its
-resolutions use that authority mode. Retain
+cleanup, which can be adjusted through its shared control. Each provider
+instance has a fixed authority mode, Host or Rooted, and all its resolutions
+use that mode. Provider clones share the control; independently constructed
+providers have isolated controls. Retain
 `LocalFileSystemProvider::temp_cleanup_control()` to configure cleanup for its
 associated resources, including those from later resolutions; provider clones
 and control clones share the setting. For direct construction,

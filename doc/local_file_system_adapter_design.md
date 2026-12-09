@@ -335,12 +335,13 @@ source-indeterminate state and preserves the known target effect. Future unknown
 variants and the invalid `Published` + `Owned` combination fall back
 conservatively to `Indeterminate`.
 
-Registry provider construction starts with unbounded temporary-directory
-cleanup. Each provider instance has one fixed authority mode, Host or Rooted;
-all its resolutions use that mode. `LocalFileSystemProvider::temp_cleanup_control()`
+Registry provider construction creates a shared cleanup control set to `None`
+(unbounded); that setting can be adjusted at any time.
+Each provider instance has one fixed authority mode, Host or Rooted; all its
+resolutions use that mode. `LocalFileSystemProvider::temp_cleanup_control()`
 returns the shared control used by that provider's resolutions. Provider
 clones and clones of the returned control share the same setting; independently
-constructed controls are isolated. Direct Host and Rooted facades can receive a
+constructed providers have isolated controls. Direct Host and Rooted facades can receive a
 control through `LocalFileSystems::host_with_temp_cleanup` or
 `LocalFileSystems::rooted_with_id_and_temp_cleanup`; direct SPI construction
 uses `with_temp_cleanup_control` before building the `FileSystem`.
@@ -348,9 +349,10 @@ uses `with_temp_cleanup_control` before building the `FileSystem`.
 Temporary-directory cleanup has native limits separate from ordinary
 `delete_file`/`delete_directory` budgets. `LocalTempCleanupControl` is shared by
 its clones and associated adapter directories; `None` means unbounded native
-cleanup. Existing constructors (including registry provider construction) keep
-their unbounded behavior. New temporary directories receive the current limits at
-creation; the adapter refreshes them again before `persist`, `keep`, explicit
+cleanup. Construction without a cleanup control starts without cleanup-specific
+limits. When a control is supplied, its shared setting is adjustable. New
+temporary directories receive a snapshot of the current limits at creation; the
+adapter refreshes them again before `persist`, `keep`, explicit
 `cleanup`, and `Drop`. A control update therefore affects subsequent adapter
 operations that refresh those limits; it does not
 interrupt an operation already using its native snapshot, and native internal
@@ -361,6 +363,11 @@ when source ownership is indeterminate. Native `Drop` cleanup is best effort
 and makes at most one further attempt; it provides neither guaranteed cleanup
 nor one total budget across prior explicit attempts and `Drop`. See the
 [English user-guide cleanup-budget section](user_guide.md#temporary-directory-cleanup-budgets).
+
+If native work has started but directory creation fails, the recovery session
+retains the cleanup limits used for that creation attempt. Each later recovery
+cleanup attempt refreshes from the shared control before using its own native
+snapshot.
 
 Cleanup errors describe the effect of the current call. If cleanup removes an
 Owned source and then fails to release its private sandbox, the error reports
