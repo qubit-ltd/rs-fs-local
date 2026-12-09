@@ -1939,20 +1939,14 @@ mod tests {
 
     fn assert_target_unchanged(target: &std::path::Path, contents: Option<&[u8]>) {
         match contents {
-            Some(contents) => assert_eq!(
-                contents,
-                std::fs::read(target).expect("target remains present")
-            ),
+            Some(contents) => assert_eq!(contents, std::fs::read(target).expect("target remains present")),
             None => assert!(!target.exists(), "released keep target remains absent"),
         }
     }
 
     fn assert_surviving_entries(entries: &[(PathBuf, Vec<u8>)]) {
         for (path, contents) in entries {
-            assert_eq!(
-                contents,
-                &std::fs::read(path).expect("surviving entry remains present")
-            );
+            assert_eq!(contents, &std::fs::read(path).expect("surviving entry remains present"));
         }
     }
 
@@ -2003,30 +1997,10 @@ mod tests {
                 true,
                 false,
             ),
-            (
-                false,
-                PersistFailureState::NotPublishedSourceIndeterminate,
-                false,
-                true,
-            ),
-            (
-                true,
-                PersistFailureState::NotPublishedSourceIndeterminate,
-                false,
-                true,
-            ),
-            (
-                false,
-                PersistFailureState::NotPublishedSourceReleased,
-                false,
-                false,
-            ),
-            (
-                true,
-                PersistFailureState::NotPublishedSourceReleased,
-                false,
-                false,
-            ),
+            (false, PersistFailureState::NotPublishedSourceIndeterminate, false, true),
+            (true, PersistFailureState::NotPublishedSourceIndeterminate, false, true),
+            (false, PersistFailureState::NotPublishedSourceReleased, false, false),
+            (true, PersistFailureState::NotPublishedSourceReleased, false, false),
         ] {
             let root = tempfile::tempdir().expect("fixture root");
             let target_native = root.path().join("published");
@@ -2034,9 +2008,7 @@ mod tests {
             let target = crate::host_path_to_logical(&target_native).expect("logical target");
             let owner = LocalFileSystem::host()
                 .expect("host filesystem")
-                .create_temp_file_with_options(
-                    &LocalTempFileOptions::new().with_parent(root.path()),
-                )
+                .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(root.path()))
                 .expect("native temporary file");
             let source = owner.path().to_path_buf();
             let generated_keep_target = owner
@@ -2054,10 +2026,7 @@ mod tests {
                     .cleanup()
                     .expect_err("injected sandbox removal failure retains owner");
                 assert_eq!(FsOperation::CleanupTemp, cleanup_error.operation());
-                assert!(
-                    cleanup_error.source().is_some(),
-                    "native cleanup cause is preserved"
-                );
+                assert!(cleanup_error.source().is_some(), "native cleanup cause is preserved");
                 drop(cleanup_fault);
             } else if cleanup_state == PersistFailureState::NotPublishedSourceReleased {
                 recovery.cleanup().expect("cleanup releases this recovery owner");
@@ -2067,10 +2036,7 @@ mod tests {
                 std::fs::write(&source, b"replacement survives").expect("install replacement");
                 let cleanup_error = recovery.cleanup().expect_err("identity loss rejects cleanup");
                 assert_eq!(FsOperation::CleanupTemp, cleanup_error.operation());
-                assert!(
-                    cleanup_error.source().is_some(),
-                    "native cleanup cause is preserved"
-                );
+                assert!(cleanup_error.source().is_some(), "native cleanup cause is preserved");
                 assert_eq!(Some(FsEffectState::Unchanged), cleanup_error.effect_state());
                 surviving_entries.push((source.clone(), b"replacement survives".to_vec()));
                 surviving_entries.push((moved, keep_sentinel.to_vec()));
@@ -2088,17 +2054,11 @@ mod tests {
                 inner: recovery,
                 expected_operation: operation,
                 expected_state,
-                expected_target: if keep {
-                    generated_keep_target
-                } else {
-                    target_native
-                },
+                expected_target: if keep { generated_keep_target } else { target_native },
                 original_target: if keep {
                     if replace_source {
                         Some(b"replacement survives".to_vec())
-                    } else if fail_cleanup
-                        || cleanup_state == PersistFailureState::NotPublishedSourceReleased
-                    {
+                    } else if fail_cleanup || cleanup_state == PersistFailureState::NotPublishedSourceReleased {
                         None
                     } else {
                         Some(keep_sentinel.to_vec())

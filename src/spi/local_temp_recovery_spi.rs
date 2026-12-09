@@ -138,9 +138,7 @@ impl LocalTempRecoverySpi {
             None => LocalTempSourceState::Released,
         };
         let state = match source {
-            LocalTempSourceState::Indeterminate => {
-                PersistFailureState::NotPublishedSourceIndeterminate
-            }
+            LocalTempSourceState::Indeterminate => PersistFailureState::NotPublishedSourceIndeterminate,
             LocalTempSourceState::Released => PersistFailureState::NotPublishedSourceReleased,
             LocalTempSourceState::Owned | LocalTempSourceState::CleanupRequired => {
                 PersistFailureState::NotPublishedSourceCleanupRequired
