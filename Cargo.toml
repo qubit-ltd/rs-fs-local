@@ -86,3 +86,22 @@ qubit-local-files = { path = "../rs-local-files" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage)'] }
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-fs"]
+git = "https://github.com/qubit-ltd/rs-fs.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-fs-registry"]
+git = "https://github.com/qubit-ltd/rs-fs-registry.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-local-files"]
+git = "https://github.com/qubit-ltd/rs-local-files.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-fs-testkit"]
+git = "https://github.com/qubit-ltd/rs-fs-testkit.git"
+branch = "dev-starfish"
+
+[workspace]
+exclude = ["fuzz"]
