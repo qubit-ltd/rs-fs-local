@@ -13,6 +13,7 @@ use qubit_local_files::LocalFileError;
 use qubit_local_files::LocalTempDirectory;
 use qubit_local_files::LocalTempFile;
 use qubit_local_files::LocalTempRecovery;
+use qubit_local_files::outcome::LocalTempSourceState;
 
 /// Native temporary owner retained directly when path projection fails.
 pub enum LocalTempOwner {
@@ -38,6 +39,17 @@ pub enum LocalTempOwner {
 }
 
 impl LocalTempOwner {
+    /// Returns the native source authority retained by this cleanup owner.
+    pub(in crate::spi) fn source_state(&self) -> Option<LocalTempSourceState> {
+        match self {
+            Self::File(owner) => Some(owner.source_state()),
+            Self::Directory(owner) => Some(owner.source_state()),
+            // Recovery owners do not expose source state. Do not infer it from
+            // the owner's presence or diagnostic identity.
+            Self::Recovery(_) => None,
+        }
+    }
+
     /// Returns the retained native diagnostic path.
     pub(in crate::spi) fn path(&self) -> &Path {
         match self {
