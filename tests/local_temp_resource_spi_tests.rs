@@ -722,6 +722,16 @@ fn test_copy_failure_maps_created_parent_without_published_target() {
             .expect_err("parent creation deadline must fail the copy");
 
         assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
+        assert_eq!(FsErrorKind::Timeout, failure.error().kind());
+        assert_eq!(FsOperation::Copy, failure.error().operation());
+        assert!(
+            failure
+                .error()
+                .source()
+                .and_then(|source| source.downcast_ref::<LocalCopyFailure>())
+                .is_some_and(|native| native.error().io_error_kind() == std::io::ErrorKind::TimedOut),
+            "the timeout remains available as a typed native copy cause"
+        );
         assert_eq!(Some(FsEffectState::PartiallyApplied), failure.error().effect_state());
         assert_eq!(Some(&source_logical), failure.error().path());
         assert_eq!(Some(&target_logical), failure.error().target());
@@ -730,6 +740,7 @@ fn test_copy_failure_maps_created_parent_without_published_target() {
         assert!(!parent.join("child").exists(), "later parent components remain absent");
         assert!(!target.exists(), "the requested destination was never published");
         assert!(source.exists(), "the source remains intact");
+        assert_eq!(b"payload".as_slice(), std::fs::read(&source).expect("copy source remains readable"));
     });
 }
 

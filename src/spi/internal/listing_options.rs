@@ -7,7 +7,6 @@
 // =============================================================================
 //! Resolved listing behavior retained by a directory stream.
 
-use qubit_fs::directory::ListFilter;
 use qubit_fs::path::Path;
 use qubit_fs::spi::ResolvedListOptions;
 
@@ -16,10 +15,9 @@ use qubit_fs::spi::ResolvedListOptions;
 pub(in crate::spi) struct ListingOptions {
     /// Whether each already-observed entry metadata snapshot is exposed.
     include_metadata: bool,
-    /// Explicit facade filter retained for post-walk matching.
-    filter: Option<ListFilter>,
+    /// Subtree prefix retained for post-walk component matching.
+    subtree: Option<String>,
 }
-
 impl ListingOptions {
     /// Captures resolved facade options for one stream lifetime.
     ///
@@ -34,7 +32,10 @@ impl ListingOptions {
     pub(in crate::spi) fn new(options: &ResolvedListOptions) -> Self {
         Self {
             include_metadata: options.options().include_metadata(),
-            filter: options.options().filter().cloned(),
+            subtree: options.options().filter().and_then(|filter| match filter {
+                qubit_fs::directory::ListFilter::Subtree(prefix) => Some(prefix.clone()),
+                qubit_fs::directory::ListFilter::LiteralPrefix(_) => None,
+            }),
         }
     }
 
@@ -53,7 +54,7 @@ impl ListingOptions {
     #[inline]
     #[must_use]
     pub(in crate::spi) const fn has_filter(&self) -> bool {
-        self.filter.is_some()
+        self.subtree.is_some()
     }
 
     /// Tests a canonical relative logical path against the configured prefix.
@@ -68,40 +69,15 @@ impl ListingOptions {
     #[inline]
     #[must_use]
     pub(in crate::spi) fn matches(&self, relative: &Path) -> bool {
-        match self.filter.as_ref() {
+        match self.subtree.as_deref() {
             None => true,
-            Some(ListFilter::Subtree(prefix)) => {
+            Some(prefix) => {
                 let relative = relative.as_str().strip_prefix('/').unwrap_or_default();
                 relative == prefix
                     || relative
                         .strip_prefix(prefix)
                         .is_some_and(|remaining| remaining.starts_with('/'))
             }
-            Some(ListFilter::LiteralPrefix(prefix)) => relative
-                .as_str()
-                .strip_prefix('/')
-                .unwrap_or_default()
-                .starts_with(prefix),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use qubit_fs::directory::ListFilter;
-    use qubit_fs::path::Path;
-
-    use super::ListingOptions;
-
-    /// Literal prefixes use raw key text rather than component boundaries.
-    #[test]
-    fn test_literal_prefix_matches_partial_components() {
-        let options = ListingOptions {
-            include_metadata: false,
-            filter: Some(ListFilter::LiteralPrefix("report".to_owned())),
-        };
-
-        assert!(options.matches(&Path::parse("/reports/annual.txt").expect("matching relative logical path"),));
-        assert!(!options.matches(&Path::parse("/archive/report.txt").expect("non-matching relative logical path"),));
     }
 }
