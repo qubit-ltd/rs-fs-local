@@ -298,19 +298,16 @@ unbounded) unless construction supplies a cleanup control with limits. The
 registry provider's control starts at `None`; its shared setting can be changed
 at any time. Clones share one setting across all associated directories. New
 temporary directories receive a snapshot of the current limits at creation.
-While the session owns a successfully created directory, the adapter refreshes
-the control before `persist`, `keep`, explicit `cleanup`, and `Drop`. A control
-update affects later adapter operations that refresh those limits; it does not
-interrupt an operation already using its native snapshot, and native internal
-cleanup retries do not reread the shared control. `None` selects unbounded
-native cleanup. These limits are independent of ordinary recursive delete
-budgets.
+Construction without a cleanup control supplies no control for later adapter
+refreshes; `None` selects unbounded native cleanup. These limits are independent
+of ordinary recursive delete budgets.
 
 A normal temporary-directory session that still owns its successfully created
-directory refreshes the shared control immediately before each `persist`,
-`keep`, explicit `cleanup`, and `Drop`. A control update affects those later
-adapter calls, but does not interrupt an operation already using its native
-snapshot or change native internal cleanup retries.
+directory and has a cleanup control refreshes the shared control immediately
+before each `persist`, `keep`, explicit `cleanup`, and `Drop`. A control update
+affects those later adapter calls, but does not interrupt an operation already
+using its native snapshot or change native internal cleanup retries. Without a
+cleanup control, these adapter refreshes do not occur.
 
 Two recovery cases have different refresh behavior. If native directory
 creation fails, recovery follows native retained-entry logic; that owner has no
