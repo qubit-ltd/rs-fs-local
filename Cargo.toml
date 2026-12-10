@@ -87,6 +87,9 @@ qubit-local-files = { path = "../rs-local-files" }
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage)'] }
 
+[workspace.metadata.rs-infra]
+verify-path-dependency-branches = true
+
 [workspace.metadata.rs-infra.path-dependencies."../rs-fs"]
 git = "https://github.com/qubit-ltd/rs-fs.git"
 branch = "dev-starfish"
