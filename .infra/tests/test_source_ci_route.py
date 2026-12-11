@@ -7,12 +7,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 class SourceCiRouteTests(unittest.TestCase):
-    def test_ordinary_tasks_exclude_archive_but_keep_other_gates(self):
+    def test_ordinary_tasks_exclude_archive_and_retired_project_hook(self):
         with (ROOT / ".infra/ci/ci.toml").open("rb") as config_file:
-            tasks = tomllib.load(config_file)["tasks"]
+            config = tomllib.load(config_file)
+        tasks = config["tasks"]
 
         self.assertNotIn("package", tasks)
         self.assertNotIn("verify", tasks)
+        self.assertNotIn("project-hook", tasks)
         for task in [
             "style",
             "clippy",
@@ -20,33 +22,29 @@ class SourceCiRouteTests(unittest.TestCase):
             "readme",
             "feature-matrix",
             "fuzz",
-            "project-hook",
             "coverage",
             "audit",
         ]:
             self.assertIn(task, tasks)
+        self.assertNotIn("hook", config.get("local", {}))
 
-    def test_verify_route_runs_only_shared_source_suites(self):
+    def test_verify_route_uses_standard_infrastructure_entry_without_project_hook(self):
         check = (ROOT / ".infra/bin/ci-check.sh").read_text()
         bootstrap = (ROOT / ".infra/bootstrap.sh").read_text()
-        for suite in ["lock", "build", "test", "doc"]:
-            self.assertIn(suite, bootstrap)
-        self.assertIn("--only=verify", check)
-        self.assertIn("source-verify", check)
-        self.assertIn("RS_INFRA_CI_ROUTE", bootstrap)
+        self.assertIn('.infra/bin/ci-check.sh "$@"', check)
+        self.assertIn('run_latest rs-infra-ci --project "$project_root" "$@" check', bootstrap)
+        self.assertNotIn("project-ci-check", bootstrap)
+        self.assertNotIn("project-hook", bootstrap)
         self.assertNotIn('run --suite package', bootstrap)
-        self.assertIn("source-full", bootstrap)
-        self.assertIn("source-full-plan", bootstrap)
 
     def test_reviewable_plan_matches_wrapper_and_hosted_route(self):
         plan = (ROOT / ".infra/ci/source-verification-plan.md").read_text()
         for expected in [
             "./.infra/bin/ci-check.sh",
             "./.infra/bin/ci-check.sh --only=verify",
-            "rs-infra-verify run --suite lock",
-            "rs-infra-verify run --suite build",
-            "rs-infra-verify run --suite test",
-            "rs-infra-verify run --suite doc",
+            "standard `verify` route",
+            "lock, build, test, and documentation gates",
+            "project hook is retired",
             "feature matrix",
             "coverage",
         ]:
@@ -76,7 +74,8 @@ class SourceCiRouteTests(unittest.TestCase):
     def test_hosted_workflow_keeps_shared_runner_and_windows_suite(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("source-route-contract:", workflow)
-        self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main", workflow)
+        self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8", workflow)
+        self.assertIn("./.infra/bin/ci-check.sh --only=verify", (ROOT / ".infra/ci/source-verification-plan.md").read_text())
         self.assertIn("cargo test --locked --no-default-features --features registry --lib --tests", workflow)
         self.assertNotIn("run --suite package", workflow)
         release = (ROOT / ".github/workflows/package-archive.yml").read_text()

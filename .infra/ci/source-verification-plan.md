@@ -1,34 +1,30 @@
 # Ordinary source verification plan
 
-The adapter routes the shared `verify` entry through the supported source
-suites. The `package` archive suite is reserved for an explicitly authorized
-release check.
+The pinned shared workflow uses the standard `verify` route. Its project entry
+is `./.infra/bin/ci-check.sh`, which delegates to the T03-managed bootstrap and
+the standard `rs-infra-ci check` command. The shared verify route retains the
+lock, build, test, and documentation gates. The `package` archive suite remains
+reserved for an explicitly authorized release check.
 
 ## Local full plan
 
-`./.infra/bin/ci-check.sh` runs these source suites first:
-
-```text
-rs-infra-verify run --suite lock
-rs-infra-verify run --suite build
-rs-infra-verify run --suite test
-rs-infra-verify run --suite doc
-```
-
-It then runs `rs-infra-ci check` with the tasks in `ci.toml`: style, Clippy,
-coverage-configured Clippy, strict docs, README, release build, feature matrix,
-fuzz, project hook, threshold-enforced coverage, and audit.
+`./.infra/bin/ci-check.sh` delegates to the standard infrastructure check and
+the tasks configured in `ci.toml`: style, Clippy, strict docs, README, release
+build, feature matrix, fuzz, coverage, and audit. `coverage-cfg-clippy` remains
+configured but stays disabled by the existing `coverage_cfg_clippy = false`
+setting. The project hook is retired.
 
 ## Verify-only plan
 
-`./.infra/bin/ci-check.sh --only=verify` runs only the same four source suites:
-lock, build, test, and doc. It does not invoke package verification.
+`./.infra/bin/ci-check.sh --only=verify` selects the standard verify route,
+which retains lock, build, test, and doc. It does not invoke package
+verification or a project hook.
 
 ## Hosted workflow command comparison
 
-The reusable workflow calls `./.infra/bin/ci-check.sh --only=verify`; the
-adapter wrapper routes that command to the four source suites above. The
-reusable workflow's separate strict rustdoc, README, style, feature-matrix,
+The pinned reusable workflow calls `./.infra/bin/ci-check.sh --only=verify`; the
+standard infrastructure entry routes that command through the shared verify
+gates above. The reusable workflow's separate strict rustdoc, README, style, feature-matrix,
 fuzz, threshold-enforced coverage, and platform jobs remain enabled. The adapter's Windows job
 continues to prepare local path dependencies and run its registry-feature test
 matrix.
