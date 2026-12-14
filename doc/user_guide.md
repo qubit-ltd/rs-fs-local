@@ -304,20 +304,20 @@ of ordinary recursive delete budgets.
 
 A normal temporary-directory session that still owns its successfully created
 directory and has a cleanup control refreshes the shared control immediately
-before each `persist`, `keep`, explicit `cleanup`, and `Drop`. A control update
-affects those later adapter calls, but does not interrupt an operation already
-using its native snapshot or change native internal cleanup retries. Without a
-cleanup control, these adapter refreshes do not occur.
+before explicit `cleanup` and `Drop`. Ordinary `persist` and `keep` use the
+native directory's acquired snapshot; they do not refresh the control. A
+control update does not interrupt an operation already using its native
+snapshot or change native internal cleanup retries. Without a cleanup control,
+these adapter refreshes do not occur.
 
-Two recovery cases have different refresh behavior. If native directory
-creation fails, recovery follows native retained-entry logic; that owner has no
-adapter cleanup control, so retained-entry recovery does not refresh the
-adapter budget. If native creation succeeds but path projection fails, the
-resulting `LocalTempDirectory` is held by a cleanup-only session. Its explicit
-`persist` and `keep` requests return `InvalidState` without refreshing limits;
-explicit `cleanup` refreshes immediately before its native attempt, and `Drop`
-refreshes once before best-effort cleanup. Neither refresh interrupts an
-attempt already underway or changes native internal retries.
+The same refresh rule applies after a projection failure: while the cleanup-
+only session still holds the native directory and bound control, explicit
+`cleanup` and best-effort `Drop` refresh immediately before their native
+attempts. Its `persist` and `keep` requests return `InvalidState` without a
+refresh. If native directory creation itself fails, recovery uses the acquired
+native snapshot and does not refresh the adapter control. Explicit cleanup
+reports its result; `Drop` remains best effort. Refreshing does not interrupt
+an attempt already underway or change native internal retries.
 
 For registry use, provider construction starts with unbounded temporary
 cleanup, which can be adjusted through its shared control. Each provider
@@ -579,7 +579,7 @@ copy or temporary-persist guarantees in the table.
 | Policy | Copy | Successful `persist` (file and directory) |
 | --- | --- | --- |
 | `None` | Accepted; does not request source metadata copying. | Accepted; does not clear attributes already attached to the moved source object. |
-| `Portable` | Accepted; requests native permission preservation: Unix mode bits and the Windows file readonly flag. | Accepted; successful same-filesystem rename carries source native permissions (Unix mode bits; Windows file readonly flag). |
+| `Portable` | Accepted for copies whose published entries can use native permission preservation (Unix mode bits and the Windows file readonly flag). A single-link copy that must publish but cannot satisfy this request fails before target writing; a confirmed `Skip` performs no publish and succeeds. This does not reject every recursive copy containing links. | Accepted; successful same-filesystem rename carries source native permissions (Unix mode bits; Windows file readonly flag). |
 | `UserMetadata` | Rejected with `RequirementNotMet` before native copy; user metadata is unsupported. | Accepted; no user key/value metadata is written or separately verified. |
 | `ProviderNative` | Rejected with `RequirementNotMet` before native copy; no provider-native metadata copy contract is implemented. | Accepted; native move behavior is used without a provider-specific metadata operation. |
 | `All` | Rejected with `RequirementNotMet` before native copy; every metadata category is not representable. | Accepted; native move behavior is used, not a promise to retain every observable field. |
@@ -592,7 +592,10 @@ cannot be performed; cross-device or otherwise unsupported moves fail.
 `None` does not mean “strip permissions.”
 
 For copy, `Portable` requests native permission metadata, including Unix mode
-bits and the Windows file readonly flag; timestamps, owner,
+bits and the Windows file readonly flag. If a single-link copy must publish and
+the native operation cannot satisfy that request, it is rejected before target
+writing. A confirmed `Skip` performs no publish and succeeds; the rule does not
+mean every recursive copy containing links is rejected. Timestamps, owner,
 ACLs, extended attributes, and user key/value metadata are not promised. For
 persist, source permissions carry through successful rename; timestamps,
 owner, ACLs, extended attributes, user metadata, and automatically maintained

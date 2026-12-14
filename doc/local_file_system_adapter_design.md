@@ -210,13 +210,16 @@ unexecuted platform test passed.
 
 ### 8.2 Copy fast path and states
 
-`try_copy` converts both paths and classifies options before side effects. An
-unrepresentable request is `RequirementNotMet`/`Unchanged` with zero partial
-statistics. Once native copy starts, every native failure is terminal and never
-becomes facade fallback.
+`try_copy` converts both paths and classifies options before side effects. Path
+conversion failure returns `InvalidPath`; a converted request whose
+requirements cannot be represented returns `RequirementNotMet`. Both preserve
+the original request context, report `Unchanged` with zero partial statistics,
+and do not enter native copy. Once native copy starts, every native failure is
+terminal and never becomes facade fallback.
 
 ```text
-not entered native copy → SpiCopyFailure(RequirementNotMet, Unchanged, zero stats)
+path conversion fails   → SpiCopyFailure(InvalidPath, Unchanged, zero stats)
+requirements rejected   → SpiCopyFailure(RequirementNotMet, Unchanged, zero stats)
 native copy succeeds     → CopyAttempt::Completed(mapped outcome)
 native copy fails        → SpiCopyFailure(mapped state + partial stats)
 ```
@@ -352,11 +355,16 @@ its clones and associated adapter directories; `None` means unbounded native
 cleanup. Construction without a cleanup control starts without cleanup-specific
 limits. When a control is supplied, its shared setting is adjustable. New
 temporary directories receive a snapshot of the current limits at creation. A
-normal session that still owns its successfully created directory refreshes the
-control immediately before each `persist`, `keep`, explicit `cleanup`, and
-`Drop`. A control update affects those later adapter calls, but does not
-interrupt an operation already using its native snapshot or change native
-internal cleanup retries. Explicit cleanup failure retains the handle for retry
+normal session that still owns its successfully created directory and has a
+bound cleanup control refreshes the control immediately before explicit
+`cleanup` and `Drop`. Ordinary `persist` and `keep` use the acquired native
+snapshot and do not refresh. A control update does not interrupt an operation
+already using its native snapshot or change native internal cleanup retries.
+Projection-failure cleanup-only sessions follow the same refresh rule while
+they still hold the native directory and bound control; `persist` and `keep`
+return `InvalidState` without refreshing. Native directory creation-failure
+recovery uses its acquired snapshot and does not refresh adapter control.
+Explicit cleanup failure retains the handle for retry
 after changing the control, provided source ownership is still known. A budget
 change cannot restore cleanup authority when source ownership is indeterminate.
 Native `Drop` cleanup is best effort and makes at most one further attempt; it
@@ -555,7 +563,7 @@ bits for the facade's portable copy path.
 | Policy | Copy adapter | Persist adapter/native behavior |
 | --- | --- | --- |
 | `None` | Accepted; native `None`. | Accepted; no attribute clearing. |
-| `Portable` | Accepted; native `Permissions` (Unix mode bits and Windows file readonly flag). | Accepted; same-object rename carries source permissions (Unix mode bits and Windows file readonly flag). |
+| `Portable` | Accepted when native permission preservation can be performed for published entries (Unix mode bits and Windows file readonly flag). A single-link copy that must publish but cannot meet this request fails before target writing; a confirmed `Skip` performs no publish and succeeds. This does not reject every recursive copy containing links. | Accepted; same-object rename carries source permissions (Unix mode bits and Windows file readonly flag). |
 | `UserMetadata` | `RequirementNotMet` before native copy. | Accepted; no user metadata setter or verification. |
 | `ProviderNative` | `RequirementNotMet` before native copy. | Accepted; no provider-specific metadata operation. |
 | `All` | `RequirementNotMet` before native copy. | Accepted; not an all-fields guarantee. |

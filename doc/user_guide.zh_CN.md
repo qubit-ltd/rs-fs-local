@@ -282,17 +282,18 @@ listing 深度是裁剪边界，不是完整性检查：请求根深度为零，
 
 除非构造时传入带有限上限的 cleanup control，否则临时清理初始没有专用上限（`None`，即无界）。registry
 provider 自带的 control 初始为 `None`，可随时调整其共享配置。control 的 clone 共享同一配置，因此关联目录会共同受影响。
-新建临时目录时会快照当前上限。普通 session 只要仍持有成功创建的目录，adapter 就会在每次
-`persist`、`keep`、显式 `cleanup` 和 `Drop` 前刷新 control 并更新 native 目录上限。更新 control
-不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新读取共享 control。`None` 表示
+新建临时目录时会快照当前上限。普通 session 仍持有成功创建的目录且绑定 cleanup control 时，adapter
+只会在显式 `cleanup` 和 `Drop` 前刷新 control 并更新 native 目录上限。普通 `persist` 和 `keep` 使用
+已取得的 native 快照，不刷新 control。更新 control 不会中断已经使用 native 快照的操作，native 内部清理重试
+也不会重新读取共享 control。`None` 表示
 native cleanup 无界。这些限制与普通递归删除预算互相独立。
 
 恢复 session 有两种不同情况。如果 native 目录创建失败，恢复遵循 native 保留 entry 的逻辑；该 owner
 没有 adapter cleanup control，因此保留 entry 恢复不会刷新 adapter 预算。如果 native 创建成功，但 adapter
-无法投影生成目录的路径，cleanup-only session 会持有 `LocalTempDirectory` 和共享 control。此时 `persist`、
-`keep` 会直接返回 `InvalidState`，不会刷新上限；只有显式 `cleanup` 会在 native 清理尝试前刷新一次，
-丢弃 session 时则会在 native owner 尽力而为的 `Drop` 清理前刷新一次。两次刷新都不会中断正在执行的尝试，
-也不会改变 native 内部重试。
+无法投影生成目录的路径，cleanup-only session 仍持有 `LocalTempDirectory` 和绑定的共享 control 时，显式
+`cleanup` 与尽力而为的 `Drop` 会在 native 尝试前刷新一次。此时 `persist`、`keep` 返回 `InvalidState`，
+不会刷新上限。native 目录创建本身失败时，恢复逻辑沿用已取得的 native 快照，不刷新 adapter control。
+显式 cleanup 会报告结果，`Drop` 仍是尽力而为；刷新不会中断正在执行的尝试，也不会改变 native 内部重试。
 
 通过 registry 使用时，provider 自带的 control 初始为 `None`，可通过共享 control 调整。每个 provider 实例
 固定为 Host 或 Rooted authority mode，且其所有 resolution 都使用该模式。provider clone 共享 control；独立构造的
@@ -490,7 +491,7 @@ provider 重放时，会得到相同的 URI 和逻辑路径，但文件系统会
 | 策略 | Copy | 成功的 `persist`（文件和目录） |
 | --- | --- | --- |
 | `None` | 接受；不请求复制源元数据。 | 接受；不会清除已附着在移动源对象上的属性。 |
-| `Portable` | 接受；请求保留原生权限，包括 Unix mode bits 和 Windows 文件 readonly 标志。 | 接受；成功的同文件系统 rename 会携带源对象权限（Unix mode bits；Windows 文件 readonly 标志）。 |
+| `Portable` | 对能通过原生权限操作保留权限（Unix mode bits 和 Windows 文件 readonly 标志）的已发布项予以接受。单链接复制确实需要发布、但无法满足该请求时，会在写入目标前失败；确认 `Skip` 后不发布并成功。这不表示所有包含链接的递归复制都会被拒绝。 | 接受；成功的同文件系统 rename 会携带源对象权限（Unix mode bits；Windows 文件 readonly 标志）。 |
 | `UserMetadata` | 在原生复制前以 `RequirementNotMet` 拒绝；本 provider 不支持用户元数据复制。 | 接受；不会写入或单独验证用户键值元数据。 |
 | `ProviderNative` | 在原生复制前以 `RequirementNotMet` 拒绝；没有 provider 原生元数据复制契约。 | 接受；使用原生移动行为，不执行 provider 专属元数据操作。 |
 | `All` | 在原生复制前以 `RequirementNotMet` 拒绝；无法表达全部元数据类别。 | 接受；使用原生移动行为，不承诺保留所有可观察字段。 |
@@ -506,8 +507,9 @@ overwrite 会用临时源替换旧目标，因此结果项采用源权限，旧�
 原生移动无法执行时不会复制到新文件；跨设备或其他不支持的移动会作为发布失败返回。
 `None` 不表示“移除权限”。
 
-对于 copy，`Portable` 请求原生权限元数据，包括 Unix mode bits 和 Windows 文件 readonly 标志；
-不承诺时间戳、owner、ACL、扩展属性或用户键值元数据。
+对于 copy，`Portable` 请求原生权限元数据，包括 Unix mode bits 和 Windows 文件 readonly 标志。单链接复制
+确实需要发布但原生操作无法满足该请求时，会在写入目标前拒绝；确认 `Skip` 后不发生发布并成功。这条规则
+不意味着所有包含链接的递归复制都会被拒绝。不承诺时间戳、owner、ACL、扩展属性或用户键值元数据。
 对于 persist，成功 rename 会携带源权限；不保证时间戳、owner、ACL、扩展属性、用户元数据或
 平台自动维护字段保持不变。移动目录会携带目录对象及其子项，不会逐项重写子项元数据。
 
