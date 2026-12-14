@@ -484,8 +484,8 @@ session 可能没有绑定 cleanup control。只有仍持有 native 目录且绑
 恢复有两种不同情况。若 native 目录创建失败并保留 entry，恢复会遵循 native 保留 entry 的逻辑；该 session 没有关联 adapter
 cleanup control，因此不会刷新 adapter 预算。若 native 创建成功但 adapter 无法投影生成目录的路径，
 cleanup-only session 会持有生成的 `LocalTempDirectory`，但可能没有绑定的共享 control。此时 `persist`、`keep` 会返回
-`InvalidState`，不会刷新上限。只有仍持有该目录且绑定了 control 的 session，才会在显式 `cleanup` 的 native 清理尝试前刷新，
-或在丢弃 session 时于 native owner 尽力而为的 `Drop` 清理前刷新一次。
+`InvalidState`，不会刷新上限。只有 native 目录和绑定的 cleanup control 都仍存在时，显式 `cleanup` 和 session `Drop` 才会刷新：
+`cleanup` 在 native 清理尝试前刷新；`Drop` 在 native owner 尽力而为的清理前刷新一次。
 刷新不会中断正在执行的尝试，也不会改变 native 内部重试。
 
 listing 到达所选深度后会正常结束，该 EOF 不表示更深层级也已完整扫描。
