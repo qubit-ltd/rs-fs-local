@@ -42,8 +42,8 @@ class SourceCiRouteTests(unittest.TestCase):
         self.assertNotIn('run --suite package', bootstrap)
 
     def test_verify_plan_excludes_package_suite(self):
-        if not os.environ.get("RS_INFRA_SHARED_ROOT") or not os.environ.get("RS_INFRA_TOOLS_BIN"):
-            self.skipTest("shared infrastructure runtime is not configured")
+        self.assertTrue(os.environ.get("RS_INFRA_SHARED_ROOT"), "RS_INFRA_SHARED_ROOT is required")
+        self.assertTrue(os.environ.get("RS_INFRA_TOOLS_BIN"), "RS_INFRA_TOOLS_BIN is required")
         result = subprocess.run(
             [
                 str(ROOT / ".infra/bin/infra-tool.sh"),
