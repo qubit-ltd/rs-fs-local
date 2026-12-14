@@ -428,6 +428,64 @@ fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() 
     }
 }
 
+/// Required atomicity rejection retains a native changed Skip as a partial
+/// effect.
+#[test]
+fn test_host_changed_skip_required_atomicity_failure_reports_parent_effect() {
+    let root = tempdir().expect("host fixture root");
+    let fixture_root = fs::canonicalize(root.path()).expect("existing fixture root resolves");
+    let filesystem =
+        LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("host filesystem");
+    let source_native = fixture_root.join("source");
+    let target_native = fixture_root.join("new-parent").join("target");
+    fs::write(&source_native, b"copier").expect("source fixture");
+    let source = host_path_to_logical(&source_native).expect("logical source from Host base");
+    let target = host_path_to_logical(&target_native).expect("logical target from Host base");
+    let gate = install_test_gate_for_path("copy-host-after-parent-preparation", &target_native)
+        .expect("copy gate installs");
+    let copier_filesystem = filesystem.clone();
+    let copier_source = source.clone();
+    let copier_target = target.clone();
+    let copier = spawn(move || {
+        copier_filesystem.copy(
+            &copier_source,
+            &copier_target,
+            CopyOptions::file()
+                .with_conflict(CopyConflictPolicy::Skip)
+                .with_create_parent(true)
+                .with_atomicity(AtomicityRequirement::Required),
+        )
+    });
+    assert!(
+        gate.wait_until_entered_timeout(Duration::from_secs(5)),
+        "parent gate entered"
+    );
+    fs::write(&target_native, b"winner").expect("competing operation publishes target");
+    gate.release();
+    let failure = copier
+        .join()
+        .expect("copy thread joins")
+        .expect_err("Required atomicity rejects non-atomic changed Skip");
+
+    assert!(target_native.parent().expect("target parent").is_dir());
+    assert_eq!(
+        b"winner",
+        fs::read(&target_native).expect("winner remains").as_slice()
+    );
+    assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
+    assert_eq!(
+        CopyStats {
+            skipped: 1,
+            ..CopyStats::default()
+        },
+        *failure.partial_stats(),
+    );
+    assert_eq!(FsErrorKind::ProviderContractViolation, failure.error().kind());
+    assert_eq!(Some(&source), failure.error().path());
+    assert_eq!(Some(&target), failure.error().target());
+    assert_eq!(Some("local-file"), failure.error().provider());
+}
+
 fn assert_host_copy_skip_case(filesystem: &FileSystem, base_path: &std::path::Path) {
     let resolved_root = fs::canonicalize(base_path).expect("existing Host fixture root resolves");
     // Host resolution canonicalizes existing intermediate aliases, so every
