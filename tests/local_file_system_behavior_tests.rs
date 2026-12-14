@@ -468,6 +468,56 @@ fn test_symlink_portable_metadata_requirement_fails_before_target_mutation() {
     }
 }
 
+/// Host and Rooted Skip decisions do not require Portable metadata publication.
+#[cfg(unix)]
+#[test]
+fn test_symlink_skip_with_portable_metadata_preserves_existing_destination() {
+    for rooted in [false, true] {
+        let root = tempdir().expect("copy fixture root");
+        let source = root.path().join("source-link");
+        let target = root.path().join("target");
+        symlink("referent", &source).expect("source symlink");
+        fs::write(&target, b"existing destination").expect("different-identity destination");
+        let (filesystem, logical_source, logical_target) = if rooted {
+            (
+                LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded())
+                    .expect("Rooted filesystem"),
+                Path::parse("/source-link").expect("relative source"),
+                Path::parse("/target").expect("relative target"),
+            )
+        } else {
+            (
+                LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("Host filesystem"),
+                host_path_to_logical(&source).expect("Host source"),
+                host_path_to_logical(&target).expect("Host target"),
+            )
+        };
+
+        let outcome = filesystem
+            .copy(
+                &logical_source,
+                &logical_target,
+                CopyOptions::file()
+                    .with_conflict(CopyConflictPolicy::Skip)
+                    .with_symlink_policy(SymlinkPolicy::Reject)
+                    .with_preserve_metadata(MetadataPreservePolicy::Portable),
+            )
+            .expect("skipping an existing destination performs no Portable publication");
+
+        assert!(outcome.unchanged(), "rooted={rooted}");
+        assert_eq!(1, outcome.stats().skipped, "rooted={rooted}");
+        assert_eq!(0, outcome.stats().files, "rooted={rooted}");
+        assert_eq!(0, outcome.stats().symlinks, "rooted={rooted}");
+        assert_eq!(0, outcome.stats().directories, "rooted={rooted}");
+        assert_eq!(0, outcome.stats().bytes, "rooted={rooted}");
+        assert_eq!(0, outcome.stats().overwritten, "rooted={rooted}");
+        assert_eq!(
+            b"existing destination",
+            fs::read(&target).expect("destination remains").as_slice()
+        );
+    }
+}
+
 /// Successful local writer commits expose their concrete publication method.
 #[test]
 fn test_rooted_writer_commit_reports_atomic_rename_publication() {
