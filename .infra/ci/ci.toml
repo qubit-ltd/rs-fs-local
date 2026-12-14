@@ -1,4 +1,4 @@
-tasks = ["style", "clippy", "coverage-cfg-clippy", "strict-doc", "readme", "release-build", "feature-matrix", "fuzz", "coverage", "audit"]
+tasks = ["style", "clippy", "coverage-cfg-clippy", "strict-doc", "readme", "release-build", "feature-matrix", "fuzz", "coverage", "audit", "verify"]
 
 [local]
 fuzz_mode = "smoke"

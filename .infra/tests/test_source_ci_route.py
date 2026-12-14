@@ -13,8 +13,8 @@ class SourceCiRouteTests(unittest.TestCase):
         tasks = config["tasks"]
 
         self.assertNotIn("package", tasks)
-        self.assertNotIn("verify", tasks)
         self.assertNotIn("project-hook", tasks)
+        self.assertIn("verify", tasks)
         for task in [
             "style",
             "clippy",
@@ -32,6 +32,7 @@ class SourceCiRouteTests(unittest.TestCase):
         check = (ROOT / ".infra/bin/ci-check.sh").read_text()
         bootstrap = (ROOT / ".infra/bootstrap.sh").read_text()
         self.assertIn('.infra/bin/ci-check.sh "$@"', check)
+        self.assertIn('"verify"', (ROOT / ".infra/ci/ci.toml").read_text())
         self.assertIn('run_latest rs-infra-ci --project "$project_root" "$@" check', bootstrap)
         self.assertNotIn("project-ci-check", bootstrap)
         self.assertNotIn("project-hook", bootstrap)
