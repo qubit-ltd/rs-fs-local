@@ -8,9 +8,7 @@
 //! Concrete facade factories for local filesystem adapters.
 
 use std::path::Path;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
-
+use qubit_atomic::atomic::primitive::AtomicU64;
 use qubit_fs::FileSystem;
 use qubit_fs::Path as LogicalPath;
 use qubit_fs::error::FsOperation;
@@ -25,7 +23,7 @@ use crate::LocalTempCleanupControl;
 use crate::spi::LocalFileSystemSpi;
 
 /// Monotonic process-local suffix for generated rooted filesystem identities.
-static ROOTED_COUNTER: AtomicU64 = AtomicU64::new(0);
+static ROOTED_COUNTER: AtomicU64 = AtomicU64::const_new(0);
 
 /// Factory for concrete host and rooted local filesystem facades.
 ///
@@ -129,7 +127,7 @@ impl LocalFileSystems {
             let value = format!(
                 "local-rooted-{}-{}",
                 std::process::id(),
-                ROOTED_COUNTER.fetch_add(1, Ordering::Relaxed)
+                ROOTED_COUNTER.relaxed().fetch_inc()
             );
             FileSystemId::new(&value).expect("process id and monotonic counter form a valid filesystem id")
         };

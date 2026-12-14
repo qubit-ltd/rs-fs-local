@@ -228,6 +228,42 @@ fn test_rooted_factory_assigns_distinct_process_local_identities() {
     assert_ne!(first.properties().info().id(), second.properties().info().id());
 }
 
+/// Verifies concurrent rooted factories generate distinct process-local IDs.
+#[test]
+fn test_concurrent_rooted_factories_assign_distinct_process_local_identities() {
+    const WORKERS: usize = 8;
+    let root = tempfile::tempdir().expect("root directory");
+    let start = std::sync::Barrier::new(WORKERS);
+    let ids = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..WORKERS)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    let filesystem =
+                        LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded())
+                            .expect("rooted filesystem");
+                    filesystem.properties().info().id().as_str().to_owned()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("rooted factory thread"))
+            .collect::<Vec<_>>()
+    });
+    let prefix = format!("local-rooted-{}-", std::process::id());
+    let mut suffixes = std::collections::BTreeSet::new();
+    for id in ids {
+        let suffix = id
+            .strip_prefix(&prefix)
+            .expect("rooted ID prefix")
+            .parse::<u64>()
+            .expect("numeric rooted ID suffix");
+        assert!(suffixes.insert(suffix), "duplicate rooted ID {id}");
+    }
+    assert_eq!(suffixes.len(), WORKERS);
+}
+
 /// Host temporary files honor the requested logical parent and name affixes.
 #[cfg(unix)]
 #[test]
