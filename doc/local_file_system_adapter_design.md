@@ -154,9 +154,10 @@ symlinks, and race handling remain in the native service.
 
 ### 7.4 Multiple and returned paths
 
-Copy, rename, and persist complete their applicable option mapping and convert
-every path before metadata or native I/O, so a later conversion failure cannot
-leave an earlier side effect. Returned native paths are encoded with
+Copy, rename, and persist convert every path involved in the call before
+metadata or native I/O, so a later conversion failure cannot leave an earlier
+side effect. For copy, options are mapped first, followed by source and then
+target path conversion. Returned native paths are encoded with
 `LocalPaths::to_canonical_components` in the matching scope. Diagnostic paths
 never replace provider identity or enter canonical URIs.
 

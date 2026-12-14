@@ -229,9 +229,9 @@ traversal 和 race-sensitive 逻辑全部由 native 层完成。
 
 ### 7.4 多路径与返回路径
 
-Copy、rename、persist 等多路径操作先完成适用的 options 映射，再转换本次调用涉及的
-逻辑路径，之后才开始 metadata probe 或其他 native I/O。Copy 的 options 先于 source、target
-转换；source 先于 target。任一路径转换失败时，都不会发生副作用。
+Copy、rename、persist 等多路径操作会在 metadata probe 或其他 native I/O 前转换本次调用涉及的
+全部路径，因此后续路径转换失败时不会留下此前的副作用。对于 copy，先映射 options，再依次转换
+source 和 target。
 
 Provider 返回的 native entry/temp path 必须在离开 adapter 前通过
 `native_files::path::LocalPaths::to_canonical_components`（传入对应 scope）编码回 canonical
