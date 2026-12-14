@@ -154,10 +154,11 @@ symlinks, and race handling remain in the native service.
 
 ### 7.4 Multiple and returned paths
 
-Copy, rename, and persist convert every path before metadata or native I/O, so a
-later conversion failure cannot leave an earlier side effect. Returned native
-paths are encoded with `LocalPaths::to_canonical_components` in the matching
-scope. Diagnostic paths never replace provider identity or enter canonical URIs.
+Copy, rename, and persist complete their applicable option mapping and convert
+every path before metadata or native I/O, so a later conversion failure cannot
+leave an earlier side effect. Returned native paths are encoded with
+`LocalPaths::to_canonical_components` in the matching scope. Diagnostic paths
+never replace provider identity or enter canonical URIs.
 
 ## 8. Operation mapping
 
@@ -210,28 +211,31 @@ unexecuted platform test passed.
 
 ### 8.2 Copy fast path and states
 
-`try_copy` converts both paths and classifies options before side effects. Path
-conversion failure returns `InvalidPath`; a converted request whose
-requirements cannot be represented returns `RequirementNotMet`. Both preserve
-the original request context, report `Unchanged` with zero partial statistics,
-and do not enter native copy. Once native copy starts, every native failure is
-terminal and never becomes facade fallback.
+`try_copy` maps copy options first, then converts source and target paths, all
+before side effects. An unrepresentable option returns `RequirementNotMet`
+before path conversion. Otherwise source and then target are converted; a
+conversion failure returns `InvalidPath`. Either failure preserves the
+original request context, reports `Unchanged` with zero partial statistics,
+and does not enter native copy. Once native copy starts, every native failure
+is terminal and never becomes facade fallback.
 
 ```text
+options rejected        → SpiCopyFailure(RequirementNotMet, Unchanged, zero stats)
 path conversion fails   → SpiCopyFailure(InvalidPath, Unchanged, zero stats)
-requirements rejected   → SpiCopyFailure(RequirementNotMet, Unchanged, zero stats)
 native copy succeeds     → CopyAttempt::Completed(mapped outcome)
 native copy fails        → SpiCopyFailure(mapped state + partial stats)
 ```
 
 `LocalCopyFailureState::{Unchanged, PartiallyPublished, Published,
 Indeterminate}` maps one-to-one with native resource-limit statistics; staging
-cleanup errors remain typed diagnostics. A completed `Skip` result is marked
-unchanged only when it records at least one skipped item and every copy,
-publication, byte, overwrite, and failure count is zero. That no-publication
-outcome reports `NonAtomic` and non-durable; the facade may accept it even when
-the request required atomicity or durability because no copy operation was
-performed. Mixed or partially completed copies do not use this exception.
+cleanup errors remain typed diagnostics. A completed full `Skip` has at least
+one skipped item and no copied, published, byte, overwrite, or failed items.
+Native creation of destination parent directories may still be reported as a
+change: then no target item is published, but the outcome is not unchanged.
+Only a confirmed unchanged full skip is exempt from requested atomicity. Every
+confirmed full skip is exempt from requested durability and metadata guarantees
+because no target item is published. Each outcome reports its actual guarantees
+and statistics.
 
 ### 8.3 Rename primitive and states
 
@@ -353,17 +357,19 @@ Temporary-directory cleanup has native limits separate from ordinary
 `delete_file`/`delete_directory` budgets. `LocalTempCleanupControl` is shared by
 its clones and associated adapter directories; `None` means unbounded native
 cleanup. Construction without a cleanup control starts without cleanup-specific
-limits. When a control is supplied, its shared setting is adjustable. New
+limits and has no adapter refresh. When a control is supplied, its shared setting is adjustable. New
 temporary directories receive a snapshot of the current limits at creation. A
 normal session that still owns its successfully created directory and has a
-bound cleanup control refreshes the control immediately before explicit
-`cleanup` and `Drop`. Ordinary `persist` and `keep` use the acquired native
-snapshot and do not refresh. A control update does not interrupt an operation
+bound cleanup control refreshes the control immediately before `persist`,
+`keep`, explicit `cleanup`, and `Drop`. A refresh updates the native limit for
+that lifecycle attempt. A control update does not interrupt an operation
 already using its native snapshot or change native internal cleanup retries.
 Projection-failure cleanup-only sessions follow the same refresh rule while
 they still hold the native directory and bound control; `persist` and `keep`
-return `InvalidState` without refreshing. Native directory creation-failure
-recovery uses its acquired snapshot and does not refresh adapter control.
+return `InvalidState` without refreshing. If native directory creation fails
+and recovery retains an entry, that retained-entry session follows native
+recovery using its acquired snapshot; it has no bound adapter control and does
+not refresh the adapter budget.
 Explicit cleanup failure retains the handle for retry
 after changing the control, provided source ownership is still known. A budget
 change cannot restore cleanup authority when source ownership is indeterminate.
@@ -372,9 +378,10 @@ provides neither guaranteed cleanup nor one total budget across prior explicit
 attempts and `Drop`. See the
 [English user-guide cleanup-budget section](user_guide.md#temporary-directory-cleanup-budgets).
 
-There are two distinct recovery cases. If native directory creation fails,
-recovery follows native retained-entry logic. That owner has no adapter cleanup
-control, so retained-entry recovery does not refresh the adapter budget. If
+There are two distinct recovery cases. If native directory creation fails and
+recovery retains an entry, that session follows native retained-entry logic.
+It has no bound adapter cleanup control and does not refresh the adapter
+budget. If
 native creation succeeds but path projection fails, a cleanup-only session
 retains the resulting `LocalTempDirectory` and shared control. Its `persist` and
 `keep` requests return `InvalidState` without refreshing limits. Explicit
