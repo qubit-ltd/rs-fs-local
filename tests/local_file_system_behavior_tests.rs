@@ -40,6 +40,8 @@ use qubit_fs::metadata::AtomicityRequirement;
 use qubit_fs::metadata::Checksum;
 use qubit_fs::metadata::ChecksumAlgorithm;
 use qubit_fs::metadata::DurabilityRequirement;
+use qubit_fs::metadata::FileSystemCapability;
+use qubit_fs::metadata::FileSystemCapabilitySupport;
 #[cfg(unix)]
 use qubit_fs::metadata::FileKind;
 use qubit_fs::metadata::PublicationMethod;
@@ -411,6 +413,7 @@ fn test_host_and_rooted_partial_copy_statistics_separate_symlinks() {
 fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() {
     let root = tempdir().expect("host fixture root");
     let fixture_root = fs::canonicalize(root.path()).expect("existing fixture root resolves");
+    let fixture_root = host_compatible_root(&fixture_root);
     let filesystem = LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("host filesystem");
 
     let normal_root = fixture_root.join("normal-root");
@@ -433,6 +436,7 @@ fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() 
 fn test_host_changed_skip_required_atomicity_failure_reports_parent_effect() {
     let root = tempdir().expect("host fixture root");
     let fixture_root = fs::canonicalize(root.path()).expect("existing fixture root resolves");
+    let fixture_root = host_compatible_root(&fixture_root);
     let filesystem = LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("host filesystem");
     let source_native = fixture_root.join("source");
     let target_native = fixture_root.join("new-parent").join("target");
@@ -514,6 +518,16 @@ fn assert_host_copy_skip_case(filesystem: &FileSystem, base_path: &std::path::Pa
     let target = host_path_to_logical(&target_native).expect("logical target from Host base");
     let gate =
         install_test_gate_for_path("copy-host-after-parent-preparation", &target_native).expect("copy gate installs");
+    let durability = match filesystem
+        .properties()
+        .capabilities()
+        .support(FileSystemCapability::DurableFileCopy)
+    {
+        FileSystemCapabilitySupport::Unsupported => DurabilityRequirement::NotRequired,
+        FileSystemCapabilitySupport::Guaranteed | FileSystemCapabilitySupport::Conditional => {
+            DurabilityRequirement::Required
+        }
+    };
     let copier_filesystem = filesystem.clone();
     let copier = spawn(move || {
         copier_filesystem.copy(
@@ -522,7 +536,7 @@ fn assert_host_copy_skip_case(filesystem: &FileSystem, base_path: &std::path::Pa
             CopyOptions::file()
                 .with_conflict(CopyConflictPolicy::Skip)
                 .with_create_parent(true)
-                .with_durability(DurabilityRequirement::Required),
+                .with_durability(durability),
         )
     });
     let gate_entered = gate.wait_until_entered_timeout(Duration::from_secs(5));
