@@ -40,8 +40,6 @@ use qubit_fs::metadata::AtomicityRequirement;
 use qubit_fs::metadata::Checksum;
 use qubit_fs::metadata::ChecksumAlgorithm;
 use qubit_fs::metadata::DurabilityRequirement;
-use qubit_fs::metadata::FileSystemCapability;
-use qubit_fs::metadata::FileSystemCapabilitySupport;
 #[cfg(unix)]
 use qubit_fs::metadata::FileKind;
 use qubit_fs::metadata::FileSystemCapability;
