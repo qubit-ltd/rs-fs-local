@@ -239,9 +239,8 @@ fn test_concurrent_rooted_factories_assign_distinct_process_local_identities() {
             .map(|_| {
                 scope.spawn(|| {
                     start.wait();
-                    let filesystem =
-                        LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded())
-                            .expect("rooted filesystem");
+                    let filesystem = LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded())
+                        .expect("rooted filesystem");
                     filesystem.properties().info().id().as_str().to_owned()
                 })
             })
