@@ -6,4 +6,5 @@ fuzz_seconds_per_target = 10
 fuzz_max_len = 4096
 coverage_cfg_clippy = false
 audit_cached_fallback = true
+verify_package = false
 matrix = ".infra/ci/cargo-matrix.json"

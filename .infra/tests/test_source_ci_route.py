@@ -1,4 +1,6 @@
+import os
 import pathlib
+import subprocess
 import tomllib
 import unittest
 
@@ -27,6 +29,7 @@ class SourceCiRouteTests(unittest.TestCase):
         ]:
             self.assertIn(task, tasks)
         self.assertNotIn("hook", config.get("local", {}))
+        self.assertIs(config["local"]["verify_package"], False)
 
     def test_verify_route_uses_standard_infrastructure_entry_without_project_hook(self):
         check = (ROOT / ".infra/bin/ci-check.sh").read_text()
@@ -37,6 +40,35 @@ class SourceCiRouteTests(unittest.TestCase):
         self.assertNotIn("project-ci-check", bootstrap)
         self.assertNotIn("project-hook", bootstrap)
         self.assertNotIn('run --suite package', bootstrap)
+
+    def test_verify_plan_excludes_package_suite(self):
+        if not os.environ.get("RS_INFRA_SHARED_ROOT") or not os.environ.get("RS_INFRA_TOOLS_BIN"):
+            self.skipTest("shared infrastructure runtime is not configured")
+        result = subprocess.run(
+            [
+                str(ROOT / ".infra/bin/infra-tool.sh"),
+                "rs-infra-ci",
+                "--project",
+                str(ROOT),
+                "--only=verify",
+                "plan",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        plan = result.stdout
+        for step in [
+            "lock check",
+            "run --suite build",
+            "run --suite test",
+            "run --suite doc",
+        ]:
+            with self.subTest(step=step):
+                self.assertEqual(plan.count(step), 1, plan)
+        self.assertNotIn("run --suite package", plan)
 
     def test_reviewable_plan_matches_wrapper_and_hosted_route(self):
         plan = (ROOT / ".infra/ci/source-verification-plan.md").read_text()
