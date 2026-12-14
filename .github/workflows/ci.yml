@@ -25,18 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
       - name: Verify ordinary source CI routing
-        run: |
-          ./.infra/bin/infra-tool.sh rs-infra-ci --project "$GITHUB_WORKSPACE" --only=verify plan
-          cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/qubit/rs-infra"
-          shared_root=$(find "$cache_root/sources/rs-infra-tools" -mindepth 1 -maxdepth 1 -type d -print | sort | tail -n 1)
-          [[ -n "$shared_root" ]] || { echo "error: shared rs-infra-tools source was not initialized" >&2; exit 1; }
-          revision=$(git -C "$shared_root" rev-parse HEAD)
-          tools_root="$cache_root/tools/rs-infra-tools/$revision"
-          tools_bin=$(find "$tools_root" -type f -path '*/bin/rs-infra-tools' -perm -111 -print | sort | tail -n 1)
-          [[ -n "$tools_bin" ]] || { echo "error: shared rs-infra-tools executable was not initialized" >&2; exit 1; }
-          export RS_INFRA_SHARED_ROOT="$shared_root"
-          export RS_INFRA_TOOLS_BIN="$tools_bin"
-          python3 .infra/tests/test_source_ci_route.py -v
+        env:
+          RS_INFRA_CACHE_DIR: ${{ runner.temp }}/infra-cache
+        run: python3 .infra/tests/test_source_ci_route.py -v
 
   rust-ci:
     permissions:
