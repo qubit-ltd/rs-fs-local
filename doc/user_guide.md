@@ -163,16 +163,16 @@ The three limit families count different work:
 
 ### Copy skip outcomes
 
-With `CopyConflictPolicy::Skip`, a complete no-op is reported as
-`CopyOutcome::unchanged()`: at least one item is counted as skipped and no
-file, directory, link, object, prefix, byte, overwrite, or failure count is
-reported. The outcome reports `NonAtomic` and not durable because no
-publication occurred. In this verified no-op case the facade does not require
-the requested copy atomicity or durability to have been achieved. A result
-that copied or published any item is not this exception and keeps its actual
-guarantees and statistics. The local provider owns the copy request once it
-starts native copy; failures retain native state and partial statistics and do
-not fall back to a facade stream copy.
+With `CopyConflictPolicy::Skip`, a complete skip has at least one skipped item
+and no copied, published, byte, overwrite, or failed items. It can still create
+destination parent directories; if that happens, no target item is published
+and `unchanged()` is false. Only a confirmed unchanged full skip is exempt from
+a requested atomicity guarantee. Every confirmed full skip is exempt from
+requested durability and metadata guarantees because it publishes no target
+item. The outcome reports its actual atomicity, durability, metadata, and
+statistics. The local provider owns the copy request once it starts native copy;
+failures retain native state and partial statistics and do not fall back to a
+facade stream copy.
 
 ### Listing a subtree
 
@@ -304,19 +304,20 @@ of ordinary recursive delete budgets.
 
 A normal temporary-directory session that still owns its successfully created
 directory and has a cleanup control refreshes the shared control immediately
-before explicit `cleanup` and `Drop`. Ordinary `persist` and `keep` use the
-native directory's acquired snapshot; they do not refresh the control. A
-control update does not interrupt an operation already using its native
-snapshot or change native internal cleanup retries. Without a cleanup control,
-these adapter refreshes do not occur.
+before `persist`, `keep`, explicit `cleanup`, and `Drop`. A refresh updates the
+native directory's limit for that lifecycle attempt. A control update does not
+interrupt an operation already using its native snapshot or change native
+internal cleanup retries. Without a cleanup control, these adapter refreshes
+do not occur.
 
 The same refresh rule applies after a projection failure: while the cleanup-
 only session still holds the native directory and bound control, explicit
 `cleanup` and best-effort `Drop` refresh immediately before their native
 attempts. Its `persist` and `keep` requests return `InvalidState` without a
-refresh. If native directory creation itself fails, recovery uses the acquired
-native snapshot and does not refresh the adapter control. Explicit cleanup
-reports its result; `Drop` remains best effort. Refreshing does not interrupt
+refresh. If native directory creation fails and recovery retains an entry, the
+retained-entry session follows native recovery using its acquired snapshot; it
+has no bound adapter control and does not refresh the adapter budget. Explicit
+cleanup reports its result; `Drop` remains best effort. Refreshing does not interrupt
 an attempt already underway or change native internal retries.
 
 For registry use, provider construction starts with unbounded temporary

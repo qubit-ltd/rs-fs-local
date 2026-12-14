@@ -229,9 +229,9 @@ traversal 和 race-sensitive 逻辑全部由 native 层完成。
 
 ### 7.4 多路径与返回路径
 
-Copy、rename、persist 等多路径操作必须先成功转换本次调用涉及的全部逻辑路径和
-options，再开始 metadata probe 或其他 native I/O。第二个路径转换失败时，第一个
-路径不能已经触发副作用。
+Copy、rename、persist 等多路径操作会在 metadata probe 或其他 native I/O 前转换本次调用涉及的
+全部路径，因此后续路径转换失败时不会留下此前的副作用。对于 copy，先映射 options，再依次转换
+source 和 target。
 
 Provider 返回的 native entry/temp path 必须在离开 adapter 前通过
 `native_files::path::LocalPaths::to_canonical_components`（传入对应 scope）编码回 canonical
@@ -296,19 +296,19 @@ native seek 错误描述为门面的范围校验错误。
 
 Local SPI 的 `try_copy` 采用两阶段规则：
 
-1. 在零副作用阶段完成 source/target 全量路径转换，并把
-   `ResolvedCopyOptions` 分类为 native local copy 可完整表达或不可表达；
+1. 在零副作用阶段先映射 options，再依次转换 source、target 路径；不可表达的
+   options 会在路径转换之前拒绝；
 2. 只有可完整表达时才调用已配置 native
    `LocalFileSystem` 实例的 `copy`。
 
 结果映射如下：
 
 ```text
-路径转换失败
-  → SpiCopyFailure(InvalidPath, Unchanged, zero partial stats)
-
-路径已转换，但要求不可表达
+options 映射先执行。要求不可表达
   → SpiCopyFailure(RequirementNotMet, Unchanged, zero partial stats)
+
+否则先转换 source，再转换 target；转换失败
+  → SpiCopyFailure(InvalidPath, Unchanged, zero partial stats)
 
 native copy 成功
   → CopyAttempt::Completed(mapped outcome)
@@ -317,8 +317,8 @@ native copy 已被调用且失败
   → SpiCopyFailure(mapped state + partial stats)
 ```
 
-路径转换失败返回 `InvalidPath`；路径已转换但要求不可表达时返回
-`RequirementNotMet`。两类失败都保留原始请求上下文、报告零部分统计和 `Unchanged`，且不会进入
+options 映射先执行；不可表达时返回 `RequirementNotMet`。否则依次转换 source、target，转换
+失败返回 `InvalidPath`。两类失败都保留原始请求上下文、报告零部分统计和 `Unchanged`，且不会进入
 native copy。不可表达的 options 可以在 codec、options classification 等确定无副作用的检查阶段被
 拒绝；不得创建 staging、打开写 handle 或修改 namespace。local provider 不向门面
 `Declined`，因此不会触发 facade stream fallback。一旦调用 native copy，任何
@@ -338,9 +338,10 @@ depth 和 open-directory budgets 及其 `ResourceLimit`/partial stats 必须原�
 `LocalCopyFailureState::{Unchanged, PartiallyPublished, Published, Indeterminate}` 与
 partial stats 一一映射到 `SpiCopyFailure`。Native staging cleanup failure 保留为
 typed source/安全 diagnostics，不能丢弃主 copy failure。只有至少一个条目被 skipped，且
-copy、发布、字节、覆盖和失败计数均为零时，完成的 `Skip` 结果才标记为 unchanged。这个无发布
-结果报告 `NonAtomic` 且不具备 durability；因为没有执行 copy，门面可以接受 atomicity 或 durability
-为 `Required` 的请求。发生混合或部分复制时不适用此例外。
+完成的完整 `Skip` 至少有一项 skipped，且没有复制、发布、字节、覆盖或失败条目。它仍可能创建
+目标父目录；此时没有发布目标条目，但发生了目录变化，因此 `unchanged()` 为 false。只有确认未变的
+完整跳过才豁免请求的 atomicity；所有已确认的完整跳过均豁免 durability 和 metadata 保证。结果报告
+实际保证与统计。
 
 ### 8.2 Rename primitive
 
@@ -470,8 +471,8 @@ Rooted 门面时，可将 control
 临时目录 cleanup 使用 native 层独立于普通 `delete_file`/`delete_directory` 的上限。
 `LocalTempCleanupControl` 的 clone 共享配置，关联的 adapter 目录也共用该 control；`None` 表示
 native cleanup 无界。构造时未提供 cleanup control 就不设置专用清理上限；提供 control 时，其共享配置可调整。
-adapter 创建临时目录时会快照当前上限。普通 session 仍持有成功创建的目录且绑定 cleanup control 时，只会在显式
-`cleanup` 和 `Drop` 前刷新上限。普通 `persist` 和 `keep` 使用已取得的 native 快照，不刷新 control。更新 control
+adapter 创建临时目录时会快照当前上限。普通 session 仍持有成功创建的目录且绑定 cleanup control 时，会在
+`persist`、`keep`、显式 `cleanup` 和 `Drop` 前刷新上限，并更新本次生命周期操作的 native 上限。没有 cleanup control 时不刷新。更新 control
 不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新读取共享 control。投影失败的 cleanup-only
 session 仍持有 native 目录和绑定 control 时遵循相同刷新规则；`persist`、`keep` 返回 `InvalidState` 且不刷新。
 显式 cleanup 失败后，只要源所有权仍可确认，就能在调整 control 后
@@ -479,11 +480,11 @@ session 仍持有 native 目录和绑定 control 时遵循相同刷新规则；`
 属于尽力而为，最多再尝试一次；它不保证清理成功，也不保证此前显式尝试与 Drop 共用一个总预算。
 详见[中文版用户指南的临时目录清理预算](user_guide.zh_CN.md#临时目录清理预算)。
 
-恢复有两种不同情况。若 native 目录创建失败，恢复会遵循 native 保留 entry 的逻辑；该 owner 没有关联 adapter
-cleanup control，因此保留 entry 恢复不会刷新 adapter 预算。若 native 创建成功但 adapter 无法投影生成目录的路径，
+恢复有两种不同情况。若 native 目录创建失败并保留 entry，恢复会遵循 native 保留 entry 的逻辑；该 session 没有关联 adapter
+cleanup control，因此不会刷新 adapter 预算。若 native 创建成功但 adapter 无法投影生成目录的路径，
 cleanup-only session 会持有生成的 `LocalTempDirectory` 和绑定的共享 control。此时 `persist`、`keep` 会返回
 `InvalidState`，不会刷新上限。显式 `cleanup` 会在 native 清理尝试前刷新一次；丢弃 session 时，会在 native owner
-尽力而为的 `Drop` 清理前刷新一次。native 目录创建失败的恢复沿用已取得的 native 快照，不刷新 adapter control。
+尽力而为的 `Drop` 清理前刷新一次。
 刷新不会中断正在执行的尝试，也不会改变 native 内部重试。
 
 listing 到达所选深度后会正常结束，该 EOF 不表示更深层级也已完整扫描。

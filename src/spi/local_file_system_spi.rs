@@ -1434,7 +1434,18 @@ impl FileSystemSpi for LocalFileSystemSpi {
     ///
     /// `Completed` when the configured native copy succeeds. This local
     /// provider does not decline into the facade stream fallback.
-    /// Unrepresentable options fail before native copying starts.
+    /// Options are mapped before converting the source and then target path.
+    /// An unrepresentable option returns `RequirementNotMet` before either
+    /// path is converted. Otherwise a source or target conversion error returns
+    /// `InvalidPath`. Both failure classes preserve the request context,
+    /// report `Unchanged` with zero partial statistics, and occur before native
+    /// copy starts.
+    ///
+    /// A complete skip may create destination parent directories without
+    /// publishing a target item; such a result is not unchanged. Only a
+    /// confirmed unchanged full skip is exempt from requested atomicity.
+    /// Every confirmed full skip is exempt from requested durability and
+    /// metadata guarantees because no target item was published.
     ///
     /// # Errors
     ///

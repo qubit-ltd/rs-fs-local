@@ -138,12 +138,12 @@ provider 上限不会开启递归、忽略缺失目标、创建父目录或改�
 
 ### Copy 跳过结果
 
-使用 `CopyConflictPolicy::Skip` 时，如果本次复制完全没有产生变化，结果会标记为
-`CopyOutcome::unchanged()`：至少有一项计入 skipped，而文件、目录、链接、对象、prefix、
-字节、覆盖和失败计数均为零。因为没有发布动作，结果报告 `NonAtomic` 且不具备 durability。
-对于这种已证明的无操作，门面不会要求请求的 copy atomicity 或 durability 已经实现。若复制或发布
-了任意条目，就不属于这个例外，必须按实际结果检查保证和统计。Local provider 一旦开始 native
-copy 就接管请求；失败会保留原生状态和部分统计，不会回退到门面的 stream copy。
+使用 `CopyConflictPolicy::Skip` 时，完整跳过至少有一项计入 skipped，且没有复制、发布、字节、
+覆盖或失败条目。它仍可能创建目标父目录；若创建了父目录，就没有发布目标条目，
+`unchanged()` 也为 false。只有确认未变的完整跳过才豁免请求的 atomicity 保证。所有已确认的
+完整跳过都豁免请求的 durability 和 metadata 保证，因为没有发布目标条目。结果仍报告实际的
+atomicity、durability、metadata 和统计。Local provider 一旦开始 native copy 就接管请求；失败会
+保留原生状态和部分统计，不会回退到门面的 stream copy。
 
 ### 列举子树
 
@@ -282,17 +282,17 @@ listing 深度是裁剪边界，不是完整性检查：请求根深度为零，
 
 除非构造时传入带有限上限的 cleanup control，否则临时清理初始没有专用上限（`None`，即无界）。registry
 provider 自带的 control 初始为 `None`，可随时调整其共享配置。control 的 clone 共享同一配置，因此关联目录会共同受影响。
-新建临时目录时会快照当前上限。普通 session 仍持有成功创建的目录且绑定 cleanup control 时，adapter
-只会在显式 `cleanup` 和 `Drop` 前刷新 control 并更新 native 目录上限。普通 `persist` 和 `keep` 使用
-已取得的 native 快照，不刷新 control。更新 control 不会中断已经使用 native 快照的操作，native 内部清理重试
+新建临时目录时会快照当前上限。普通 session 仍持有成功创建的目录且绑定 cleanup control 时，adapter 会在 `persist`、`keep`、显式
+`cleanup` 和 `Drop` 前刷新 control，并更新本次生命周期操作的 native 目录上限。没有 cleanup control 时不执行 adapter 刷新。
+更新 control 不会中断已经使用 native 快照的操作，native 内部清理重试
 也不会重新读取共享 control。`None` 表示
 native cleanup 无界。这些限制与普通递归删除预算互相独立。
 
-恢复 session 有两种不同情况。如果 native 目录创建失败，恢复遵循 native 保留 entry 的逻辑；该 owner
-没有 adapter cleanup control，因此保留 entry 恢复不会刷新 adapter 预算。如果 native 创建成功，但 adapter
+恢复 session 有两种不同情况。如果 native 目录创建失败并保留 entry，恢复遵循 native 保留 entry 的逻辑；该 session
+没有 adapter cleanup control，因此不会刷新 adapter 预算。如果 native 创建成功，但 adapter
 无法投影生成目录的路径，cleanup-only session 仍持有 `LocalTempDirectory` 和绑定的共享 control 时，显式
 `cleanup` 与尽力而为的 `Drop` 会在 native 尝试前刷新一次。此时 `persist`、`keep` 返回 `InvalidState`，
-不会刷新上限。native 目录创建本身失败时，恢复逻辑沿用已取得的 native 快照，不刷新 adapter control。
+不会刷新上限。
 显式 cleanup 会报告结果，`Drop` 仍是尽力而为；刷新不会中断正在执行的尝试，也不会改变 native 内部重试。
 
 通过 registry 使用时，provider 自带的 control 初始为 `None`，可通过共享 control 调整。每个 provider 实例
