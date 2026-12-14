@@ -480,8 +480,7 @@ fn test_symlink_skip_with_portable_metadata_preserves_existing_destination() {
         fs::write(&target, b"existing destination").expect("different-identity destination");
         let (filesystem, logical_source, logical_target) = if rooted {
             (
-                LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded())
-                    .expect("Rooted filesystem"),
+                LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded()).expect("Rooted filesystem"),
                 Path::parse("/source-link").expect("relative source"),
                 Path::parse("/target").expect("relative target"),
             )
