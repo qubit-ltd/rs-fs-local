@@ -75,7 +75,7 @@ class SourceCiRouteTests(unittest.TestCase):
     def test_hosted_workflow_keeps_shared_runner_and_windows_suite(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("source-route-contract:", workflow)
-        self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8", workflow)
+        self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@d0e5669fc6608c5daa159b1ca3d62f1f4e5f9566", workflow)
         self.assertIn("./.infra/bin/ci-check.sh --only=verify", (ROOT / ".infra/ci/source-verification-plan.md").read_text())
         self.assertIn("cargo test --locked --no-default-features --features registry --lib --tests", workflow)
         self.assertNotIn("run --suite package", workflow)
