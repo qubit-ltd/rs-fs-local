@@ -284,10 +284,13 @@ let _ = file_system;
 Logical path text limits are reported as `Unknown` because native component
 limits do not account for percent expansion or non-UTF-8 names. Convert an
 absolute native host path with `host_path_to_logical`; parse a path that is
-already rooted logical text with `qubit_fs::Path::parse`. Temporary-resource
-cleanup, Drop, and native publication cleanup have an independent lifecycle
-scope and do not inherit ordinary deletion ceilings. Explicit cleanup reports
-its own error; Drop is best effort. The local provider takes over every copy it
+already rooted logical text with `qubit_fs::Path::parse`. On Windows, an
+ordinary absolute drive path such as `C:\data\file.txt` is supported;
+UNC and verbatim-prefix paths return `InvalidPath`. `std::fs::canonicalize`
+may return a verbatim path, so inspect its result before conversion.
+Temporary-resource cleanup, Drop, and native publication cleanup have an
+independent lifecycle scope and do not inherit ordinary deletion ceilings. Explicit
+cleanup reports its own error; Drop is best effort. The local provider takes over every copy it
 can express and does not decline into a facade fallback. Copy failures after
 native work starts retain their state and partial statistics.
 
@@ -734,9 +737,9 @@ the direct error source.
 - Listing requires `ListScope::Path(path)`. For Rooted filesystems, use
   `ListScope::Path(Path::root())` for the retained authority root; on Unix Host it
   denotes the native `/`. Windows Host has no cross-drive global root: choose a
-  native drive root, convert it with `host_path_to_logical`, and pass the resulting
-  logical path to `ListScope::Path`. `ListScope::Namespace` is rejected before
-  native I/O.
+  native drive root (for example, `C:\`), convert it with
+  `host_path_to_logical`, and pass the resulting logical path to
+  `ListScope::Path`. `ListScope::Namespace` is rejected before native I/O.
 - This provider advertises Conditional `RangeRead` for native regular-file windows.
   The adapter wraps the already opened `LocalFileReader` in `LimitInput`; it does
   not reopen the path. It seeks and reads through the same native handle, retaining

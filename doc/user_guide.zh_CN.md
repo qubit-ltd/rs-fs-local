@@ -240,7 +240,9 @@ let _ = file_system;
 
 逻辑路径文本上限报告为 `Unknown`，因为原生 component 上限无法涵盖百分号展开和非 UTF-8
 文件名。绝对原生主机路径应使用 `host_path_to_logical` 转换；已经是 rooted 逻辑文本时使用
-`qubit_fs::Path::parse`。临时资源 cleanup、Drop 和原生发布清理属于独立生命周期范围，不继承
+`qubit_fs::Path::parse`。Windows 上普通绝对盘符路径（例如 `C:\data\file.txt`）可转换；UNC
+和 verbatim 前缀路径会返回 `InvalidPath`。`std::fs::canonicalize` 可能返回 verbatim 路径，
+转换前应检查结果。临时资源 cleanup、Drop 和原生发布清理属于独立生命周期范围，不继承
 普通删除上限。显式 cleanup 会报告自身错误；Drop 采用尽力而为策略。local provider 会接管所有
 它能够表达的 copy，不会以 `Declined` 退回门面 fallback；原生工作开始后的失败会保留状态和部分统计。
 
@@ -603,9 +605,9 @@ published 的恢复状态和 `PersistFailure::publication_target()`。这份历�
 - 如果需要 replay rooted resolution，应将 provider selection 和 filesystem identity 与 canonical URI 一起保存；URI 本身不能标识其保留的原生 authority。
 - 列举时传入 `ListScope::Path(path)`。Rooted 文件系统使用
   `ListScope::Path(Path::root())` 表示保留的权限根；Unix Host 中它表示原生 `/`。
-  Windows Host 不提供跨盘全局根：应选择原生盘符根，经 `host_path_to_logical`
-  转换后，将所得逻辑路径传入 `ListScope::Path`。`ListScope::Namespace` 会在
-  native I/O 前被拒绝。
+  Windows Host 不提供跨盘全局根：应选择原生盘符根（例如 `C:\`），经
+  `host_path_to_logical` 转换后，将所得逻辑路径传入 `ListScope::Path`。
+  `ListScope::Namespace` 会在 native I/O 前被拒绝。
 - 本地 provider 为原生普通文件窗口声明 Conditional `RangeRead`。适配层在同一个已打开
   句柄上的 `LocalFileReader` 外层包装 `LimitInput`，不会重新打开路径。它在同一 native
   句柄上 seek 和读取，metadata 仍描述完整资源。资源打开后，零长度窗口不执行 seek，直接
