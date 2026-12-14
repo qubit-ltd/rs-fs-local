@@ -18,6 +18,8 @@ use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 #[cfg(unix)]
 use std::path::Path as NativePath;
+use std::thread::spawn;
+use std::time::Duration;
 
 use qubit_fs::FileSystem;
 use qubit_fs::copy::CopyConflictPolicy;
@@ -413,10 +415,10 @@ fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() 
     let filesystem = LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("host filesystem");
     let source = host_path_to_logical(&source_native).expect("logical source");
     let target = host_path_to_logical(&target_native).expect("logical target");
-    let gate = install_test_gate_for_path("copy-host-after-parent-preparation", &target_native)
-        .expect("copy gate installs");
+    let gate =
+        install_test_gate_for_path("copy-host-after-parent-preparation", &target_native).expect("copy gate installs");
     let copier_filesystem = filesystem.clone();
-    let copier = std::thread::spawn(move || {
+    let copier = spawn(move || {
         copier_filesystem.copy(
             &source,
             &target,
@@ -426,7 +428,10 @@ fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() 
                 .with_durability(DurabilityRequirement::Required),
         )
     });
-    assert!(gate.wait_until_entered_timeout(std::time::Duration::from_secs(5)));
+    assert!(
+        gate.wait_until_entered_timeout(Duration::from_secs(5)),
+        "copy worker must reach the parent-preparation gate before timeout"
+    );
     fs::write(&target_native, b"winner").expect("competing operation publishes target");
     gate.release();
     let outcome = copier.join().expect("copy thread joins").expect("Skip is successful");
@@ -440,8 +445,14 @@ fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() 
         *outcome.stats(),
         "the competing target is counted as skipped"
     );
-    assert!(!outcome.unchanged(), "created parent directory is a reported side effect");
-    assert!(!outcome.durable(), "Required durability cannot claim the skipped publication");
+    assert!(
+        !outcome.unchanged(),
+        "created parent directory is a reported side effect"
+    );
+    assert!(
+        !outcome.durable(),
+        "Required durability cannot claim the skipped publication"
+    );
 }
 
 /// Portable metadata requirements for symlink file copies fail before creating
