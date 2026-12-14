@@ -20,6 +20,7 @@ use std::os::unix::net::UnixListener;
 use std::path::Path as NativePath;
 use std::thread::spawn;
 use std::time::Duration;
+use std::time::Instant;
 
 use qubit_fs::FileSystem;
 use qubit_fs::copy::CopyConflictPolicy;
@@ -409,14 +410,36 @@ fn test_host_and_rooted_partial_copy_statistics_separate_symlinks() {
 #[test]
 fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() {
     let root = tempdir().expect("host fixture root");
-    let source_native = root.path().join("source");
-    let target_native = root.path().join("new-parent").join("target");
+    let fixture_root = fs::canonicalize(root.path()).expect("existing fixture root resolves");
+    let filesystem =
+        LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("host filesystem");
+
+    let normal_root = fixture_root.join("normal-root");
+    fs::create_dir(&normal_root).expect("normal host root is created");
+    assert_host_copy_skip_case(&filesystem, &normal_root);
+
+    #[cfg(unix)]
+    {
+        let alias_target = fixture_root.join("alias-target");
+        fs::create_dir(&alias_target).expect("alias target root is created");
+        let alias_root = fixture_root.join("process-alias-root");
+        symlink(&alias_target, &alias_root).expect("process-specific directory alias is created");
+        assert_host_copy_skip_case(&filesystem, &alias_root);
+    }
+}
+
+fn assert_host_copy_skip_case(filesystem: &FileSystem, base_path: &std::path::Path) {
+    let resolved_root = fs::canonicalize(base_path).expect("existing Host fixture root resolves");
+    // Host resolution canonicalizes existing intermediate aliases, so every
+    // logical path and the exact gate key must use this resolved base.
+    let base_path = host_compatible_root(&resolved_root);
+    let source_native = base_path.join("source");
+    let target_native = base_path.join("new-parent").join("target");
     fs::write(&source_native, b"copier").expect("source fixture");
-    let filesystem = LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("host filesystem");
-    let source = host_path_to_logical(&source_native).expect("logical source");
-    let target = host_path_to_logical(&target_native).expect("logical target");
-    let gate =
-        install_test_gate_for_path("copy-host-after-parent-preparation", &target_native).expect("copy gate installs");
+    let source = host_path_to_logical(&source_native).expect("logical source from Host base");
+    let target = host_path_to_logical(&target_native).expect("logical target from Host base");
+    let gate = install_test_gate_for_path("copy-host-after-parent-preparation", &target_native)
+        .expect("copy gate installs");
     let copier_filesystem = filesystem.clone();
     let copier = spawn(move || {
         copier_filesystem.copy(
@@ -428,15 +451,45 @@ fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() 
                 .with_durability(DurabilityRequirement::Required),
         )
     });
-    assert!(
-        gate.wait_until_entered_timeout(Duration::from_secs(5)),
-        "copy worker must reach the parent-preparation gate before timeout"
-    );
+    let gate_entered = gate.wait_until_entered_timeout(Duration::from_secs(5));
+    if !gate_entered {
+        let worker_finished_before_release = copier.is_finished();
+        gate.release();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !copier.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            copier.is_finished(),
+            "Host copy gate was missed and worker did not return after release; source={source_native:?}, target={target_native:?}, base={base_path:?}, finished_before_release={worker_finished_before_release}"
+        );
+        let worker_result = copier
+            .join()
+            .expect("copy worker thread joins after gate miss");
+        panic!(
+            "Host copy worker returned without entering parent-preparation gate; source={source_native:?}, target={target_native:?}, base={base_path:?}, finished_before_release={worker_finished_before_release}, result={worker_result:?}"
+        );
+    }
+
     fs::write(&target_native, b"winner").expect("competing operation publishes target");
     gate.release();
-    let outcome = copier.join().expect("copy thread joins").expect("Skip is successful");
-    assert!(root.path().join("new-parent").is_dir());
-    assert_eq!(b"winner", fs::read(&target_native).expect("winner remains").as_slice());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !copier.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        copier.is_finished(),
+        "Host copy worker did not return after gate release; source={source_native:?}, target={target_native:?}, base={base_path:?}"
+    );
+    let outcome = copier
+        .join()
+        .expect("copy thread joins")
+        .expect("Skip is successful");
+    assert!(target_native.parent().expect("target parent").is_dir());
+    assert_eq!(
+        b"winner",
+        fs::read(&target_native).expect("winner remains").as_slice()
+    );
     assert_eq!(
         CopyStats {
             skipped: 1,
@@ -453,6 +506,37 @@ fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() 
         !outcome.durable(),
         "Required durability cannot claim the skipped publication"
     );
+}
+
+#[cfg(windows)]
+fn host_compatible_root(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    use std::path::PathBuf;
+    use std::path::Prefix;
+
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return path.to_path_buf();
+    };
+    let Prefix::VerbatimDisk(drive) = prefix.kind() else {
+        return path.to_path_buf();
+    };
+
+    // The Host codec accepts ordinary disk prefixes; canonicalize may return
+    // the equivalent verbatim form. Keep its resolved components but restore
+    // the ordinary drive prefix expected by Host path conversion.
+    let mut host_path = PathBuf::from(format!("{}:\\", char::from(drive)));
+    for component in components {
+        if let Component::Normal(name) = component {
+            host_path.push(name);
+        }
+    }
+    host_path
+}
+
+#[cfg(not(windows))]
+fn host_compatible_root(path: &std::path::Path) -> std::path::PathBuf {
+    path.to_path_buf()
 }
 
 /// Portable metadata requirements for symlink file copies fail before creating
