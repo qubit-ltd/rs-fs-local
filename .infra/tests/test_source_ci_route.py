@@ -13,8 +13,8 @@ class SourceCiRouteTests(unittest.TestCase):
         tasks = config["tasks"]
 
         self.assertNotIn("package", tasks)
-        self.assertNotIn("verify", tasks)
         self.assertNotIn("project-hook", tasks)
+        self.assertIn("verify", tasks)
         for task in [
             "style",
             "clippy",
@@ -32,6 +32,7 @@ class SourceCiRouteTests(unittest.TestCase):
         check = (ROOT / ".infra/bin/ci-check.sh").read_text()
         bootstrap = (ROOT / ".infra/bootstrap.sh").read_text()
         self.assertIn('.infra/bin/ci-check.sh "$@"', check)
+        self.assertIn('"verify"', (ROOT / ".infra/ci/ci.toml").read_text())
         self.assertIn('run_latest rs-infra-ci --project "$project_root" "$@" check', bootstrap)
         self.assertNotIn("project-ci-check", bootstrap)
         self.assertNotIn("project-hook", bootstrap)
@@ -74,7 +75,7 @@ class SourceCiRouteTests(unittest.TestCase):
     def test_hosted_workflow_keeps_shared_runner_and_windows_suite(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("source-route-contract:", workflow)
-        self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8", workflow)
+        self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@d0e5669fc6608c5daa159b1ca3d62f1f4e5f9566", workflow)
         self.assertIn("./.infra/bin/ci-check.sh --only=verify", (ROOT / ".infra/ci/source-verification-plan.md").read_text())
         self.assertIn("cargo test --locked --no-default-features --features registry --lib --tests", workflow)
         self.assertNotIn("run --suite package", workflow)
