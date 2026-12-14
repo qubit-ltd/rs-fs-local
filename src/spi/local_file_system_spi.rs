@@ -1671,10 +1671,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
     use qubit_fs::FileSystem;
     use qubit_fs::FsResult;
     use qubit_fs::copy::CopyFailureState;
@@ -1815,7 +1814,7 @@ mod tests {
             }
 
             fn list(&self, request: ListRequest<'_>) -> FsResult<qubit_fs::spi::OpenedDirectoryStream> {
-                self.list_called.store(true, Ordering::SeqCst);
+                self.list_called.store_seq_cst(true);
                 let direct_result = self.inner.list(request);
                 if let Err(error) = &direct_result {
                     assert_eq!(FsErrorKind::InvalidOptions, error.kind());
@@ -1852,7 +1851,7 @@ mod tests {
         assert_eq!(None, error.path());
         assert_eq!(Some("local-file"), error.provider());
         assert!(
-            list_called.load(Ordering::SeqCst),
+            list_called.load_seq_cst(),
             "the facade must dispatch this request to the SPI: {error}"
         );
         assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
