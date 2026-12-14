@@ -7,6 +7,7 @@
 // =============================================================================
 //! Behavioral coverage for host and rooted local filesystem adapters.
 
+#[cfg(unix)]
 use std::error::Error;
 use std::fs;
 use std::io::ErrorKind;
@@ -63,9 +64,13 @@ use qubit_fs_local::LocalFileSystems;
 use qubit_fs_local::LocalResourcePolicy;
 use qubit_fs_local::host_path_to_logical;
 use qubit_io::Output;
+#[cfg(unix)]
 use qubit_local_files::LocalFileError;
+#[cfg(unix)]
 use qubit_local_files::error::LocalFileErrorKind;
+#[cfg(unix)]
 use qubit_local_files::outcome::LocalCopyFailure;
+#[cfg(unix)]
 use qubit_local_files::test_support::install_test_fault;
 use qubit_local_files::test_support::install_test_gate_for_path;
 use tempfile::TempDir;
