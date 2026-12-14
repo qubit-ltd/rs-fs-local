@@ -385,14 +385,14 @@ There are two distinct recovery cases. If native directory creation fails and
 recovery retains an entry, that session follows native retained-entry logic.
 It has no bound adapter cleanup control and does not refresh the adapter
 budget. If
-native creation succeeds but path projection fails, a cleanup-only session
-retains the resulting `LocalTempDirectory` and may or may not have a bound
-cleanup control. Its `persist` and `keep` requests return `InvalidState`
-without refreshing limits. Only when the session still holds that directory
-and has a bound control does explicit `cleanup` refresh immediately before its
-native attempt, or session `Drop` refresh once before the native owner's
-best-effort `Drop` cleanup. Neither refresh interrupts an attempt already
-underway or changes native internal retries.
+native creation succeeds but path projection fails, the cleanup-only session
+retains the resulting `LocalTempDirectory` but may have no bound cleanup
+control. Its `persist` and `keep` requests return `InvalidState` without
+refreshing limits. Explicit `cleanup` and session `Drop` refresh only while
+both the native directory and a bound cleanup control are present: cleanup
+refreshes immediately before its native attempt, and `Drop` refreshes once
+before the native owner's best-effort cleanup. Neither refresh interrupts an
+attempt already underway or changes native internal retries.
 
 Cleanup errors describe the effect of the current call. If cleanup removes an
 Owned source and then fails to release its private sandbox, the error reports
