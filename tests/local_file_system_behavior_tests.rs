@@ -61,6 +61,8 @@ use qubit_io::Output;
 use qubit_local_files::LocalFileError;
 use qubit_local_files::error::LocalFileErrorKind;
 use qubit_local_files::outcome::LocalCopyFailure;
+use qubit_local_files::test_support::install_test_fault;
+use qubit_local_files::test_support::install_test_gate_for_path;
 use tempfile::TempDir;
 use tempfile::tempdir;
 
@@ -367,7 +369,6 @@ fn test_host_and_rooted_partial_copy_statistics_separate_symlinks() {
         fs::create_dir(&source).expect("copy source must be created");
         fs::write(source.join("a-file"), b"payload").expect("first file must be written");
         symlink("a-file", source.join("b-link")).expect("copy link must be created");
-        fs::write(source.join("c-file"), b"payload").expect("last file must be written");
         let file_system = if rooted {
             LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded())
         } else {
@@ -385,16 +386,62 @@ fn test_host_and_rooted_partial_copy_statistics_separate_symlinks() {
             host_path_to_logical(&root.path().join("target")).expect("copy target must be logical")
         };
 
+        fs::create_dir(root.path().join("target")).expect("existing target directory must be created");
+        let _fault = install_test_fault("copy-tree-after-mixed-entry").expect("mixed-entry fault installs");
         let failure = file_system
-            .copy(&source, &target, CopyOptions::tree().with_max_entries(Some(3)))
-            .expect_err("entry budget should stop the copy after two children");
-        let copied_link = fs::symlink_metadata(root.path().join("target/b-link"))
-            .is_ok_and(|metadata| metadata.file_type().is_symlink());
-
-        assert_eq!(2, failure.partial_stats().files + failure.partial_stats().symlinks);
-        assert_eq!(u64::from(copied_link), failure.partial_stats().symlinks);
-        assert!(failure.partial_stats().files >= failure.partial_stats().symlinks);
+            .copy(&source, &target, CopyOptions::tree())
+            .expect_err("injected failure after both entry kinds must fail");
+        assert_eq!(FsErrorKind::Io, failure.error().kind(), "rooted={rooted}");
+        assert!(root.path().join("target/a-file").is_file(), "rooted={rooted}");
+        assert!(
+            fs::symlink_metadata(root.path().join("target/b-link"))
+                .is_ok_and(|metadata| metadata.file_type().is_symlink()),
+            "rooted={rooted}"
+        );
+        assert_eq!(1, failure.partial_stats().files, "rooted={rooted}");
+        assert_eq!(1, failure.partial_stats().symlinks, "rooted={rooted}");
     }
+}
+
+/// Host Skip preserves a competing target and reports parent side effects.
+#[test]
+fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() {
+    let root = tempdir().expect("host fixture root");
+    let source_native = root.path().join("source");
+    let target_native = root.path().join("new-parent").join("target");
+    fs::write(&source_native, b"copier").expect("source fixture");
+    let filesystem = LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("host filesystem");
+    let source = host_path_to_logical(&source_native).expect("logical source");
+    let target = host_path_to_logical(&target_native).expect("logical target");
+    let gate = install_test_gate_for_path("copy-host-after-parent-preparation", &target_native)
+        .expect("copy gate installs");
+    let copier_filesystem = filesystem.clone();
+    let copier = std::thread::spawn(move || {
+        copier_filesystem.copy(
+            &source,
+            &target,
+            CopyOptions::file()
+                .with_conflict(CopyConflictPolicy::Skip)
+                .with_create_parent(true)
+                .with_durability(DurabilityRequirement::Required),
+        )
+    });
+    assert!(gate.wait_until_entered_timeout(std::time::Duration::from_secs(5)));
+    fs::write(&target_native, b"winner").expect("competing operation publishes target");
+    gate.release();
+    let outcome = copier.join().expect("copy thread joins").expect("Skip is successful");
+    assert!(root.path().join("new-parent").is_dir());
+    assert_eq!(b"winner", fs::read(&target_native).expect("winner remains").as_slice());
+    assert_eq!(
+        CopyStats {
+            skipped: 1,
+            ..CopyStats::default()
+        },
+        *outcome.stats(),
+        "the competing target is counted as skipped"
+    );
+    assert!(!outcome.unchanged(), "created parent directory is a reported side effect");
+    assert!(!outcome.durable(), "Required durability cannot claim the skipped publication");
 }
 
 /// Portable metadata requirements for symlink file copies fail before creating

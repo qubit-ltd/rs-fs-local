@@ -79,6 +79,7 @@ pub(crate) fn copy(value: native_files::outcome::LocalCopyOutcome, options: &Cop
     let stats = value.stats();
     let stats = copy_stats(stats);
     let unchanged = options.conflict() == CopyConflictPolicy::Skip
+        && !value.destination_changed()
         && stats.skipped > 0
         && stats.files == 0
         && stats.directories == 0
