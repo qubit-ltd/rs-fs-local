@@ -304,7 +304,10 @@ Local SPI 的 `try_copy` 采用两阶段规则：
 结果映射如下：
 
 ```text
-未进入 native copy，且本次组合不可表达
+路径转换失败
+  → SpiCopyFailure(InvalidPath, Unchanged, zero partial stats)
+
+路径已转换，但要求不可表达
   → SpiCopyFailure(RequirementNotMet, Unchanged, zero partial stats)
 
 native copy 成功
@@ -314,7 +317,9 @@ native copy 已被调用且失败
   → SpiCopyFailure(mapped state + partial stats)
 ```
 
-不可表达的 options 可以在 codec、options classification 等确定无副作用的检查阶段被
+路径转换失败返回 `InvalidPath`；路径已转换但要求不可表达时返回
+`RequirementNotMet`。两类失败都保留原始请求上下文、报告零部分统计和 `Unchanged`，且不会进入
+native copy。不可表达的 options 可以在 codec、options classification 等确定无副作用的检查阶段被
 拒绝；不得创建 staging、打开写 handle 或修改 namespace。local provider 不向门面
 `Declined`，因此不会触发 facade stream fallback。一旦调用 native copy，任何
 `LocalCopyFailure` 都是终止 failure，不能再按 I/O kind、`EXDEV` 或 `Unsupported` 转成
@@ -465,18 +470,21 @@ Rooted 门面时，可将 control
 临时目录 cleanup 使用 native 层独立于普通 `delete_file`/`delete_directory` 的上限。
 `LocalTempCleanupControl` 的 clone 共享配置，关联的 adapter 目录也共用该 control；`None` 表示
 native cleanup 无界。构造时未提供 cleanup control 就不设置专用清理上限；提供 control 时，其共享配置可调整。
-adapter 创建临时目录时会快照当前上限。普通 session 只要仍持有成功创建的目录，就会在每次
-`persist`、`keep`、显式 `cleanup` 和 `Drop` 前刷新上限。更新 control 不会中断已经使用 native 快照的操作，
-native 内部清理重试也不会重新读取共享 control。显式 cleanup 失败后，只要源所有权仍可确认，就能在调整 control 后
+adapter 创建临时目录时会快照当前上限。普通 session 仍持有成功创建的目录且绑定 cleanup control 时，只会在显式
+`cleanup` 和 `Drop` 前刷新上限。普通 `persist` 和 `keep` 使用已取得的 native 快照，不刷新 control。更新 control
+不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新读取共享 control。投影失败的 cleanup-only
+session 仍持有 native 目录和绑定 control 时遵循相同刷新规则；`persist`、`keep` 返回 `InvalidState` 且不刷新。
+显式 cleanup 失败后，只要源所有权仍可确认，就能在调整 control 后
 保留同一句柄重试。若源所有权已不确定，调整预算不能恢复 cleanup 权限。native `Drop` cleanup
 属于尽力而为，最多再尝试一次；它不保证清理成功，也不保证此前显式尝试与 Drop 共用一个总预算。
 详见[中文版用户指南的临时目录清理预算](user_guide.zh_CN.md#临时目录清理预算)。
 
 恢复有两种不同情况。若 native 目录创建失败，恢复会遵循 native 保留 entry 的逻辑；该 owner 没有关联 adapter
 cleanup control，因此保留 entry 恢复不会刷新 adapter 预算。若 native 创建成功但 adapter 无法投影生成目录的路径，
-cleanup-only session 会持有生成的 `LocalTempDirectory` 和共享 control。此时 `persist`、`keep` 会返回
+cleanup-only session 会持有生成的 `LocalTempDirectory` 和绑定的共享 control。此时 `persist`、`keep` 会返回
 `InvalidState`，不会刷新上限。显式 `cleanup` 会在 native 清理尝试前刷新一次；丢弃 session 时，会在 native owner
-尽力而为的 `Drop` 清理前刷新一次。两次刷新都不会中断正在执行的尝试，也不会改变 native 内部重试。
+尽力而为的 `Drop` 清理前刷新一次。native 目录创建失败的恢复沿用已取得的 native 快照，不刷新 adapter control。
+刷新不会中断正在执行的尝试，也不会改变 native 内部重试。
 
 listing 到达所选深度后会正常结束，该 EOF 不表示更深层级也已完整扫描。
 
@@ -706,7 +714,7 @@ copy 元数据类别；本 crate 的 portable copy 回归断言 Unix mode bits�
 | 策略 | Copy adapter | Persist adapter／原生行为 |
 | --- | --- | --- |
 | `None` | 接受；native `None`。 | 接受；不清除属性。 |
-| `Portable` | 接受；native `Permissions`（Unix mode bits 和 Windows 文件 readonly 标志）。 | 接受；同一对象 rename 携带源权限（Unix mode bits 和 Windows 文件 readonly 标志）。 |
+| `Portable` | 对能通过原生权限操作保留权限（Unix mode bits 和 Windows 文件 readonly 标志）的已发布项予以接受。单链接复制确实需要发布但无法满足请求时，会在写入目标前失败；确认 `Skip` 后不发布并成功。这不表示所有包含链接的递归复制都会被拒绝。 | 接受；同一对象 rename 携带源权限（Unix mode bits 和 Windows 文件 readonly 标志）。 |
 | `UserMetadata` | 原生复制前返回 `RequirementNotMet`。 | 接受；没有用户元数据 setter 或验收。 |
 | `ProviderNative` | 原生复制前返回 `RequirementNotMet`。 | 接受；没有 provider 专属元数据操作。 |
 | `All` | 原生复制前返回 `RequirementNotMet`。 | 接受；不代表保留所有字段。 |
