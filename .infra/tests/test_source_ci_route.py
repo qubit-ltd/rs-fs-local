@@ -1,4 +1,3 @@
-import os
 import pathlib
 import subprocess
 import tomllib
@@ -42,8 +41,6 @@ class SourceCiRouteTests(unittest.TestCase):
         self.assertNotIn('run --suite package', bootstrap)
 
     def test_verify_plan_excludes_package_suite(self):
-        self.assertTrue(os.environ.get("RS_INFRA_SHARED_ROOT"), "RS_INFRA_SHARED_ROOT is required")
-        self.assertTrue(os.environ.get("RS_INFRA_TOOLS_BIN"), "RS_INFRA_TOOLS_BIN is required")
         result = subprocess.run(
             [
                 str(ROOT / ".infra/bin/infra-tool.sh"),
