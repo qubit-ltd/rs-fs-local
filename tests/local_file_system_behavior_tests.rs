@@ -456,12 +456,35 @@ fn test_host_changed_skip_required_atomicity_failure_reports_parent_effect() {
                 .with_atomicity(AtomicityRequirement::Required),
         )
     });
-    assert!(
-        gate.wait_until_entered_timeout(Duration::from_secs(5)),
-        "parent gate entered"
-    );
+    let gate_entered = gate.wait_until_entered_timeout(Duration::from_secs(5));
+    if !gate_entered {
+        let worker_finished_before_release = copier.is_finished();
+        gate.release();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !copier.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            copier.is_finished(),
+            "Host copy gate was missed and worker did not return after release; source={source_native:?}, target={target_native:?}, finished_before_release={worker_finished_before_release}"
+        );
+        let worker_result = copier
+            .join()
+            .expect("copy worker thread joins after gate miss");
+        panic!(
+            "Host copy worker returned without entering parent-preparation gate; source={source_native:?}, target={target_native:?}, finished_before_release={worker_finished_before_release}, result={worker_result:?}"
+        );
+    }
     fs::write(&target_native, b"winner").expect("competing operation publishes target");
     gate.release();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !copier.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        copier.is_finished(),
+        "Host copy worker did not return after gate release; source={source_native:?}, target={target_native:?}"
+    );
     let failure = copier
         .join()
         .expect("copy thread joins")
