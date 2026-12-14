@@ -474,7 +474,8 @@ native cleanup 无界。构造时未提供 cleanup control 就不设置专用清
 adapter 创建临时目录时会快照当前上限。普通 session 仍持有成功创建的目录且绑定 cleanup control 时，会在
 `persist`、`keep`、显式 `cleanup` 和 `Drop` 前刷新上限，并更新本次生命周期操作的 native 上限。没有 cleanup control 时不刷新。更新 control
 不会中断已经使用 native 快照的操作，native 内部清理重试也不会重新读取共享 control。投影失败的 cleanup-only
-session 仍持有 native 目录和绑定 control 时遵循相同刷新规则；`persist`、`keep` 返回 `InvalidState` 且不刷新。
+session 可能没有绑定 cleanup control。只有仍持有 native 目录且绑定了 control 的 session 才会刷新；并且仅在显式
+`cleanup` 或 session 的 `Drop` 前刷新。被拒绝的 `persist`、`keep` 返回 `InvalidState`，不会刷新。
 显式 cleanup 失败后，只要源所有权仍可确认，就能在调整 control 后
 保留同一句柄重试。若源所有权已不确定，调整预算不能恢复 cleanup 权限。native `Drop` cleanup
 属于尽力而为，最多再尝试一次；它不保证清理成功，也不保证此前显式尝试与 Drop 共用一个总预算。
@@ -482,9 +483,9 @@ session 仍持有 native 目录和绑定 control 时遵循相同刷新规则；`
 
 恢复有两种不同情况。若 native 目录创建失败并保留 entry，恢复会遵循 native 保留 entry 的逻辑；该 session 没有关联 adapter
 cleanup control，因此不会刷新 adapter 预算。若 native 创建成功但 adapter 无法投影生成目录的路径，
-cleanup-only session 会持有生成的 `LocalTempDirectory` 和绑定的共享 control。此时 `persist`、`keep` 会返回
-`InvalidState`，不会刷新上限。显式 `cleanup` 会在 native 清理尝试前刷新一次；丢弃 session 时，会在 native owner
-尽力而为的 `Drop` 清理前刷新一次。
+cleanup-only session 会持有生成的 `LocalTempDirectory`，但可能没有绑定的共享 control。此时 `persist`、`keep` 会返回
+`InvalidState`，不会刷新上限。只有仍持有该目录且绑定了 control 的 session，才会在显式 `cleanup` 的 native 清理尝试前刷新，
+或在丢弃 session 时于 native owner 尽力而为的 `Drop` 清理前刷新一次。
 刷新不会中断正在执行的尝试，也不会改变 native 内部重试。
 
 listing 到达所选深度后会正常结束，该 EOF 不表示更深层级也已完整扫描。

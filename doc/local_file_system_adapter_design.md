@@ -365,9 +365,11 @@ bound cleanup control refreshes the control immediately before `persist`,
 `keep`, explicit `cleanup`, and `Drop`. A refresh updates the native limit for
 that lifecycle attempt. A control update does not interrupt an operation
 already using its native snapshot or change native internal cleanup retries.
-Projection-failure cleanup-only sessions follow the same refresh rule while
-they still hold the native directory and bound control; `persist` and `keep`
-return `InvalidState` without refreshing. If native directory creation fails
+Projection-failure cleanup-only sessions may have no bound cleanup control.
+Only a session that still holds the native directory and has a bound control
+refreshes it, and then only before explicit `cleanup` or the session's `Drop`;
+its rejected `persist` and `keep` requests return `InvalidState` without
+refreshing. If native directory creation fails
 and recovery retains an entry, that retained-entry session follows native
 recovery using its acquired snapshot; it has no bound adapter control and does
 not refresh the adapter budget.
@@ -384,12 +386,13 @@ recovery retains an entry, that session follows native retained-entry logic.
 It has no bound adapter cleanup control and does not refresh the adapter
 budget. If
 native creation succeeds but path projection fails, a cleanup-only session
-retains the resulting `LocalTempDirectory` and shared control. Its `persist` and
-`keep` requests return `InvalidState` without refreshing limits. Explicit
-`cleanup` refreshes immediately before its native attempt, and dropping the
-session refreshes once before the native owner's best-effort `Drop` cleanup.
-Neither refresh interrupts an attempt already underway or changes native
-internal retries.
+retains the resulting `LocalTempDirectory` and may or may not have a bound
+cleanup control. Its `persist` and `keep` requests return `InvalidState`
+without refreshing limits. Only when the session still holds that directory
+and has a bound control does explicit `cleanup` refresh immediately before its
+native attempt, or session `Drop` refresh once before the native owner's
+best-effort `Drop` cleanup. Neither refresh interrupts an attempt already
+underway or changes native internal retries.
 
 Cleanup errors describe the effect of the current call. If cleanup removes an
 Owned source and then fails to release its private sandbox, the error reports
