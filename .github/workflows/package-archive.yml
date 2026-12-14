@@ -17,7 +17,7 @@ jobs:
         run: ./update-infra.sh --check
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
-          toolchain: 1.94.0
+          toolchain: 1.100.1
       - name: Prepare candidate source dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Verify candidate package archive
