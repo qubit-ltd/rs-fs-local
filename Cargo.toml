@@ -54,8 +54,8 @@ name = "local_filesystem_facade"
 harness = false
 
 [dependencies]
-qubit-spi = { version = "^0.14", optional = true }
-qubit-io = "^0.19"
+qubit-spi = { version = "^0.15", optional = true }
+qubit-io = "^0.20"
 qubit-atomic = { version = "^0.19", path = "../rs-atomic" }
 qubit-local-files = { version = "^0.6", path = "../rs-local-files" }
 qubit-fs = { version = "^0.4", path = "../rs-fs", default-features = false }
