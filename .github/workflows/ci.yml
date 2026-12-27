@@ -25,3 +25,9 @@ jobs:
       pages: write
       id-token: write
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
+    with:
+      verify-os: '["ubuntu-latest", "windows-latest"]'
+      verify-extra-script: |
+        if [[ "$RUNNER_OS" == "Windows" ]]; then
+          cargo test --locked --no-default-features --features registry --lib --tests --no-fail-fast -- --show-output
+        fi
