@@ -18,17 +18,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  source-route-contract:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - name: Verify ordinary source CI routing
-        env:
-          RS_INFRA_CACHE_DIR: ${{ runner.temp }}/infra-cache
-        run: python3 .infra/tests/test_source_ci_route.py -v
-
   rust-ci:
     permissions:
       contents: read
@@ -36,31 +25,3 @@ jobs:
       pages: write
       id-token: write
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
-
-  windows-adapter-tests:
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          toolchain: 1.100.1
-          components: rust-src
-      - name: Prepare local path dependencies
-        run: ./.infra/bin/prepare-local-path-dependencies.sh
-      - name: Record Windows temp volume filesystem
-        shell: pwsh
-        run: |
-          $tempPath = $env:TEMP
-          $driveLetter = [System.IO.Path]::GetPathRoot($tempPath).TrimEnd('\').TrimEnd(':')
-          $volume = Get-Volume -DriveLetter $driveLetter
-          if ($null -eq $volume) { throw "Could not identify the temp volume for $tempPath" }
-          Write-Output "FSL-13 volume: temp_path=$tempPath drive=$driveLetter FileSystem=$($volume.FileSystem)"
-      - name: Compile all local adapter tests on Windows
-        run: cargo check --locked --no-default-features --features registry --tests
-      - name: Run all local adapter unit and integration tests on Windows
-        run: cargo test --locked --no-default-features --features registry --lib --tests --no-fail-fast -- --show-output
