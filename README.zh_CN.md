@@ -13,7 +13,7 @@
 
 本文档适用于 `qubit-fs-local` 0.12.0（包版本 `0.12.0`）。
 
-本版本使用 `qubit-fs` 0.4 和 `qubit-local-files` 0.6.0。provider 上限只收紧资源预算，不改变请求行为。
+本版本使用 `qubit-fs` 0.5 和 `qubit-local-files` 0.6.0。provider 上限只收紧资源预算，不改变请求行为。
 writer 在暂存替换时请求原生 `PreserveExisting` 元数据策略；首次创建和追加则遵循各自的原生行为。
 逻辑路径与临时资源发布仍遵循可移植门面的契约，
 详见[用户指南](doc/user_guide.zh_CN.md#provider-资源上限)。
@@ -23,7 +23,7 @@ writer 在暂存替换时请求原生 `PreserveExisting` 元数据策略；首�
 ## 安装
 
 ```bash
-cargo add qubit-fs@0.4 qubit-fs-local@0.12
+cargo add qubit-fs@0.5 qubit-fs-local@0.12
 ```
 
 只有需要通过 `qubit-fs-registry` 注册可选的 `file` provider 时，才需要启用 registry 集成：
@@ -33,7 +33,7 @@ cargo add qubit-fs-registry@0.8
 cargo add qubit-fs-local@0.12 --features registry
 ```
 
-这些命令描述候选版本约束。crates.io 安装仍需等待兼容的 `qubit-fs` 0.4、
+这些命令描述候选版本约束。crates.io 安装仍需等待兼容的 `qubit-fs` 0.5、
 `qubit-local-files` 0.6 和 `qubit-fs-registry` 0.8 发布；当前验证使用已登记的候选 path
 依赖图。使用 `qubit-fs-local` 0.11 的客户端必须同时迁移 core 与 adapter，因为公开类型会
 跨越这条依赖边界。

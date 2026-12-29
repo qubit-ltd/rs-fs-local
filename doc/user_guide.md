@@ -7,7 +7,7 @@
 This guide is for Rust applications using `qubit-fs` that need a synchronous
 filesystem backed by the local host. It covers the current `qubit-fs-local`
 0.12.0 release: direct host/rooted facades and the optional registry provider
-(package version `0.12.0`). This release integrates `qubit-fs` 0.4 and
+(package version `0.12.0`). This release integrates `qubit-fs` 0.5 and
 `qubit-local-files` 0.6.0.
 
 ## Conceptual Model
@@ -42,7 +42,7 @@ uses a temporary project-local root so it does not require elevated access.
 ## Installation and Minimal Configuration
 
 ```bash
-cargo add qubit-fs@0.4 qubit-fs-local@0.12
+cargo add qubit-fs@0.5 qubit-fs-local@0.12
 ```
 
 For registry use, enable the feature and add the registry crate in the
@@ -54,7 +54,7 @@ cargo add qubit-fs-local@0.12 --features registry
 ```
 
 These commands describe the candidate version constraints. A crates.io install
-requires publication of compatible `qubit-fs` 0.4, `qubit-local-files` 0.6,
+requires publication of compatible `qubit-fs` 0.5, `qubit-local-files` 0.6,
 and `qubit-fs-registry` 0.8 releases; the current validation uses the
 registered candidate path graph. Runnable guide examples use `tempfile` for
 exclusive fixture ownership; add it as a dev dependency with
@@ -420,7 +420,7 @@ cooperative, not interruption of blocked native calls; budgets are not process
 RSS limits or aggregate concurrent-request quotas. Temporary-resource lifecycle
 cleanup remains separate from ordinary deletion budgets.
 
-Opening writer or temporary sessions follows the `qubit-fs` 0.4 `OpenFailure` contract.
+Opening writer or temporary sessions follows the `qubit-fs` 0.5 `OpenFailure` contract.
 If temporary creation fails after native work began and cleanup also fails,
 the open failure can retain a recovery session. Keep it and inspect its
 explicit cleanup error before retrying cleanup. Preserve its recovery session;
@@ -500,7 +500,7 @@ retaining separate native authorities and identities:
 Install the SPI crate as a direct dependency for this selection example:
 
 ```bash
-cargo add qubit-spi@0.14
+cargo add qubit-spi@0.15
 ```
 
 <!-- fs-local-example: selection -->

@@ -485,7 +485,7 @@ fn test_direct_profile_does_not_inject_registry_or_spi() {
 fn test_selection_profile_requires_spi_install_command() {
     let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let requirement = dependency_requirement(&manifest, "qubit-spi");
-    assert!(validate_selection_install("cargo add qubit-spi@0.14", &requirement).is_ok());
+    assert!(validate_selection_install("cargo add qubit-spi@0.15", &requirement).is_ok());
     assert!(validate_selection_install("cargo add qubit-fs-local@0.11", &requirement).is_err());
     for document in ["doc/user_guide.md", "doc/user_guide.zh_CN.md"] {
         let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(document)).unwrap();
@@ -794,6 +794,14 @@ fn test_readme_and_user_guide_examples_compile() {
     let package: toml::Value = toml::from_str(&source).expect("parse manifest");
     let filesystem = dependency_spec(root, &package["dependencies"]["qubit-fs"]);
     let registry = dependency_spec(root, &package["dependencies"]["qubit-fs-registry"]);
+    let registry_candidate_root = resolve_dependency_path(
+        root,
+        Path::new(
+            package["dependencies"]["qubit-fs-registry"]["path"]
+                .as_str()
+                .expect("registry path dependency"),
+        ),
+    );
     let tempfile_requirement = package["dev-dependencies"]["tempfile"]
         .as_str()
         .expect("tempfile development dependency requirement");
@@ -852,7 +860,7 @@ fn test_readme_and_user_guide_examples_compile() {
             ("qubit-local-files", candidate_root.clone()),
         ];
         if !profile.is_direct() {
-            candidate_sources.push(("qubit-fs-registry", sibling_root.join("rs-fs-registry")));
+            candidate_sources.push(("qubit-fs-registry", registry_candidate_root.clone()));
         }
         if let Some(path) = &io_candidate_root {
             candidate_sources.push(("qubit-io", path.clone()));
@@ -893,7 +901,7 @@ fn test_readme_and_user_guide_examples_compile() {
                 .expect("example source should be written");
         }
         let mut manifest = format!(
-            "[package]\nname = \"local-documentation-{}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\nqubit-fs = {filesystem}\nqubit-fs-local = {{ version = \"{}\", path = \"{}\"{} }}\n",
+            "[package]\nname = \"local-documentation-{}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nqubit-fs = {filesystem}\nqubit-fs-local = {{ version = \"{}\", path = \"{}\"{} }}\n",
             match profile {
                 ExampleProfile::Direct => "direct",
                 ExampleProfile::DirectCleanup => "direct-cleanup",
@@ -1027,7 +1035,7 @@ fn test_readme_and_user_guide_examples_compile() {
             );
         }
         if !profile.is_direct() {
-            let registry_manifest = sibling_root.join("rs-fs-registry/Cargo.toml");
+            let registry_manifest = registry_candidate_root.join("Cargo.toml");
             let registry = graph["packages"]
                 .as_array()
                 .unwrap()
@@ -1205,7 +1213,7 @@ fn test_readme_and_user_guide_examples_compile() {
             ("qubit-local-files", candidate_root.clone()),
         ];
         if !profile.is_direct() {
-            source_revisions.push(("qubit-fs-registry", sibling_root.join("rs-fs-registry")));
+            source_revisions.push(("qubit-fs-registry", registry_candidate_root.clone()));
         }
         if let Some(path) = &io_candidate_root {
             source_revisions.push(("qubit-io", path.clone()));

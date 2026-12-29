@@ -13,6 +13,7 @@ use std::io::SeekFrom;
 
 use qubit_io::Input;
 use qubit_io::LimitInput;
+use qubit_io::TransferResult;
 use qubit_local_files::LocalFileReader;
 
 /// Retains one native handle and limits consumption without reopening its path.
@@ -90,9 +91,9 @@ impl Input for LocalRangeReader {
     ///
     /// # Errors
     ///
-    /// Returns an I/O error if the underlying file read fails.
+    /// Returns a transfer error if the underlying file read fails.
     #[inline]
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> TransferResult<usize> {
         // SAFETY: The caller guarantees the requested output range is valid.
         unsafe { self.inner.read_unchecked(output, index, count) }
     }

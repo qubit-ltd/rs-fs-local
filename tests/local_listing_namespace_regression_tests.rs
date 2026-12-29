@@ -154,7 +154,9 @@ fn test_rooted_relative_listing_preserves_components_and_percent_names() {
     assert!(filtered.next_entry().expect("filtered listing completes").is_none());
 }
 
-#[cfg(unix)]
+// macOS filesystems reject non-UTF-8 names with EILSEQ, so these Unix byte-name
+// contract checks only run on platforms whose filesystems can create them.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn test_rooted_subtree_prefix_decodes_non_utf8_components() {
     use std::os::unix::ffi::OsStrExt;
@@ -212,7 +214,7 @@ fn test_host_alias_listing_stays_inside_requested_logical_root() {
     assert!(stream.next_entry().expect("listing should finish").is_none());
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn test_host_listing_preserves_non_utf8_entry_names() {
     use std::os::unix::ffi::OsStrExt;

@@ -435,8 +435,8 @@ fn test_host_copy_skip_reports_parent_side_effect_after_competing_publication() 
     }
 }
 
-/// Required atomicity rejection retains a native changed Skip as a partial
-/// effect.
+/// Required atomicity rejection retains uncertain target state and known
+/// parent side effects.
 #[test]
 fn test_host_changed_skip_required_atomicity_failure_reports_parent_effect() {
     let root = tempdir().expect("host fixture root");
@@ -497,7 +497,7 @@ fn test_host_changed_skip_required_atomicity_failure_reports_parent_effect() {
 
     assert!(target_native.parent().expect("target parent").is_dir());
     assert_eq!(b"winner", fs::read(&target_native).expect("winner remains").as_slice());
-    assert_eq!(CopyFailureState::PartiallyPublished, failure.state());
+    assert_eq!(CopyFailureState::Indeterminate, failure.state());
     assert_eq!(
         CopyStats {
             skipped: 1,
@@ -1350,7 +1350,10 @@ fn test_host_metadata_maps_symbolic_link_kind() {
 #[cfg(unix)]
 #[test]
 fn test_host_metadata_maps_unix_socket_kind() {
-    let root = tempdir().expect("host fixture root must exist");
+    let root = tempfile::Builder::new()
+        .prefix("fs-local-")
+        .tempdir_in("/tmp")
+        .expect("short host fixture root must exist");
     let file_system =
         LocalFileSystems::host(LocalResourcePolicy::unbounded()).expect("host local filesystem must be opened");
     let socket = root.path().join("socket");
