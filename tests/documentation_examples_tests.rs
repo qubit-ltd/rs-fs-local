@@ -485,7 +485,7 @@ fn test_direct_profile_does_not_inject_registry_or_spi() {
 fn test_selection_profile_requires_spi_install_command() {
     let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let requirement = dependency_requirement(&manifest, "qubit-spi");
-    assert!(validate_selection_install("cargo add qubit-spi@0.14", &requirement).is_ok());
+    assert!(validate_selection_install("cargo add qubit-spi@0.15", &requirement).is_ok());
     assert!(validate_selection_install("cargo add qubit-fs-local@0.11", &requirement).is_err());
     for document in ["doc/user_guide.md", "doc/user_guide.zh_CN.md"] {
         let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(document)).unwrap();
@@ -577,8 +577,7 @@ fn validate_candidate_lock_graph(
     root: &Path,
     graph: &serde_json::Value,
     profile: ExampleProfile,
-    io_candidate_root: Option<&Path>,
-    spi_candidate_root: Option<&Path>,
+    candidate_sources: &[(&str, Option<&Path>)],
 ) {
     let expected = candidate_lock_identities(root);
     let packages = graph["packages"].as_array().expect("metadata package list");
@@ -586,8 +585,9 @@ fn validate_candidate_lock_graph(
     for package in packages {
         let name = package["name"].as_str().expect("resolved package name");
         if name.starts_with("local-documentation-")
-            || (name == "qubit-io" && io_candidate_root.is_some())
-            || (name == "qubit-spi" && spi_candidate_root.is_some())
+            || candidate_sources
+                .iter()
+                .any(|(package, path)| *package == name && path.is_some())
         {
             continue;
         }
@@ -794,17 +794,20 @@ fn test_readme_and_user_guide_examples_compile() {
     let package: toml::Value = toml::from_str(&source).expect("parse manifest");
     let filesystem = dependency_spec(root, &package["dependencies"]["qubit-fs"]);
     let registry = dependency_spec(root, &package["dependencies"]["qubit-fs-registry"]);
+    let declared_root = |name: &str| {
+        package["dependencies"][name]
+            .get("path")
+            .and_then(toml::Value::as_str)
+            .map(|path| resolve_dependency_path(root, Path::new(path)))
+    };
+    let filesystem_candidate_root = declared_root("qubit-fs");
+    let registry_candidate_root = declared_root("qubit-fs-registry");
+    let candidate_root = candidate_source_root("QUBIT_LOCAL_FILES_CANDIDATE_MANIFEST")
+        .or_else(|| declared_root("qubit-local-files"));
+    let candidate_manifest = candidate_root.as_ref().map(|path| path.join("Cargo.toml"));
     let tempfile_requirement = package["dev-dependencies"]["tempfile"]
         .as_str()
         .expect("tempfile development dependency requirement");
-    let sibling_root = root.parent().expect("candidate checkout has a parent");
-    let candidate_manifest = std::env::var_os("QUBIT_LOCAL_FILES_CANDIDATE_MANIFEST")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| sibling_root.join("rs-local-files/Cargo.toml"));
-    let candidate_root = candidate_manifest
-        .parent()
-        .expect("candidate manifest parent")
-        .to_path_buf();
     // IO and SPI are candidates only when their manifests are explicitly
     // selected; otherwise keep the versions from the checked-in lockfile.
     let io_candidate_root = candidate_source_root("QUBIT_IO_CANDIDATE_MANIFEST");
@@ -848,22 +851,18 @@ fn test_readme_and_user_guide_examples_compile() {
     ] {
         let mut patches = Vec::new();
         let mut candidate_sources = vec![
-            ("qubit-fs", sibling_root.join("rs-fs")),
-            ("qubit-local-files", candidate_root.clone()),
+            ("qubit-fs", filesystem_candidate_root.as_deref()),
+            ("qubit-local-files", candidate_root.as_deref()),
+            ("qubit-io", io_candidate_root.as_deref()),
         ];
         if !profile.is_direct() {
-            candidate_sources.push(("qubit-fs-registry", sibling_root.join("rs-fs-registry")));
+            candidate_sources.push(("qubit-fs-registry", registry_candidate_root.as_deref()));
+            candidate_sources.push(("qubit-spi", spi_candidate_root.as_deref()));
         }
-        if let Some(path) = &io_candidate_root {
-            candidate_sources.push(("qubit-io", path.clone()));
-        }
-        if !profile.is_direct()
-            && let Some(path) = &spi_candidate_root
-        {
-            candidate_sources.push(("qubit-spi", path.clone()));
-        }
-        for (package, path) in candidate_sources {
-            patches.push(format!("{package} = {{ path = \"{}\" }}", toml_path(&path)));
+        for (package, path) in &candidate_sources {
+            if let Some(path) = path {
+                patches.push(format!(r#"{package} = {{ path = "{}" }}"#, toml_path(path)));
+            }
         }
         let workspace = tempfile::tempdir().expect("isolated profile example crate");
         for (relative, contents) in example_workspace_sentinels() {
@@ -893,7 +892,7 @@ fn test_readme_and_user_guide_examples_compile() {
                 .expect("example source should be written");
         }
         let mut manifest = format!(
-            "[package]\nname = \"local-documentation-{}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\nqubit-fs = {filesystem}\nqubit-fs-local = {{ version = \"{}\", path = \"{}\"{} }}\n",
+            "[package]\nname = \"local-documentation-{}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nqubit-fs = {filesystem}\nqubit-fs-local = {{ version = \"{}\", path = \"{}\"{} }}\n",
             match profile {
                 ExampleProfile::Direct => "direct",
                 ExampleProfile::DirectCleanup => "direct-cleanup",
@@ -948,8 +947,7 @@ fn test_readme_and_user_guide_examples_compile() {
             root,
             &normalized_graph,
             profile,
-            io_candidate_root.as_deref(),
-            spi_candidate_root.as_deref(),
+            &candidate_sources,
         );
         let metadata = Command::new(env!("CARGO"))
             .args(["metadata", "--locked", "--format-version", "1"])
@@ -963,7 +961,7 @@ fn test_readme_and_user_guide_examples_compile() {
         );
         let graph: serde_json::Value = serde_json::from_slice(&metadata.stdout).expect("parse dependency graph");
         let resolve = &graph["resolve"]["nodes"];
-        {
+        if let Some(candidate_manifest) = &candidate_manifest {
             let consumer_id = graph["packages"]
                 .as_array()
                 .unwrap()
@@ -984,7 +982,7 @@ fn test_readme_and_user_guide_examples_compile() {
                 .as_str()
                 .unwrap();
             let local_id = dependency_package_id(&graph, consumer_id, "qubit-fs-local").unwrap();
-            validate_candidate_local_files_edge(&graph, &local_id, &candidate_manifest)
+            validate_candidate_local_files_edge(&graph, &local_id, candidate_manifest)
                 .unwrap_or_else(|error| panic!("candidate identity for {profile:?}: {error}"));
         }
         let mut expected_graph = expected.clone();
@@ -1006,42 +1004,39 @@ fn test_readme_and_user_guide_examples_compile() {
                 "unique package identity for {name} in {profile:?}"
             );
         }
-        for (name, expected_path) in [
-            ("qubit-fs", sibling_root.join("rs-fs/Cargo.toml")),
-            ("qubit-fs-local", root.join("Cargo.toml")),
-            ("qubit-local-files", candidate_manifest.clone()),
-        ] {
+        for (name, path) in candidate_sources
+            .iter()
+            .copied()
+            .chain([("qubit-fs-local", Some(root))])
+        {
             let resolved = graph["packages"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .find(|entry| entry["name"] == name)
                 .unwrap();
-            assert_eq!(resolved["source"], serde_json::Value::Null, "{name} source");
-            assert_eq!(
-                PathBuf::from(resolved["manifest_path"].as_str().unwrap())
-                    .canonicalize()
-                    .unwrap(),
-                expected_path.canonicalize().unwrap(),
-                "{name} candidate manifest"
-            );
+            if let Some(path) = path {
+                assert_eq!(resolved["source"], serde_json::Value::Null, "{name} candidate source");
+                assert_eq!(
+                    Path::new(resolved["manifest_path"].as_str().unwrap())
+                        .canonicalize()
+                        .unwrap(),
+                    path.join("Cargo.toml").canonicalize().unwrap(),
+                    "{name} candidate manifest"
+                );
+            } else {
+                let locked = candidate_lock_package(root, name);
+                assert_eq!(resolved["version"], locked["version"], "{name} locked version");
+                assert_eq!(resolved["source"], locked["source"], "{name} locked source");
+            }
         }
         if !profile.is_direct() {
-            let registry_manifest = sibling_root.join("rs-fs-registry/Cargo.toml");
             let registry = graph["packages"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .find(|entry| entry["name"] == "qubit-fs-registry")
                 .unwrap();
-            assert_eq!(registry["source"], serde_json::Value::Null, "registry source");
-            assert_eq!(
-                PathBuf::from(registry["manifest_path"].as_str().unwrap())
-                    .canonicalize()
-                    .unwrap(),
-                registry_manifest.canonicalize().unwrap(),
-                "registry candidate manifest"
-            );
             let registry_node = resolve
                 .as_array()
                 .unwrap()
@@ -1079,51 +1074,6 @@ fn test_readme_and_user_guide_examples_compile() {
                     .any(|feature| feature == "inventory"),
                 "Registry profile must enable candidate SPI inventory"
             );
-        }
-        for (name, candidate_root, locked_version) in [
-            (
-                "qubit-io",
-                io_candidate_root.as_ref(),
-                candidate_lock_package(root, "qubit-io"),
-            ),
-            (
-                "qubit-spi",
-                spi_candidate_root.as_ref(),
-                candidate_lock_package(root, "qubit-spi"),
-            ),
-        ] {
-            if name == "qubit-spi" && profile.is_direct() {
-                continue;
-            }
-            let resolved = graph["packages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|entry| entry["name"] == name)
-                .unwrap();
-            if let Some(candidate_root) = candidate_root {
-                assert_eq!(resolved["source"], serde_json::Value::Null, "{name} candidate source");
-                assert_eq!(
-                    PathBuf::from(resolved["manifest_path"].as_str().unwrap())
-                        .canonicalize()
-                        .unwrap(),
-                    candidate_root.join("Cargo.toml").canonicalize().unwrap(),
-                    "{name} candidate manifest"
-                );
-            } else {
-                assert!(
-                    resolved["source"].as_str().unwrap().starts_with("registry+"),
-                    "{name} registry source"
-                );
-                assert_eq!(
-                    resolved["version"], locked_version["version"],
-                    "{name} candidate lock identity version"
-                );
-                assert_eq!(
-                    resolved["source"], locked_version["source"],
-                    "{name} candidate lock identity source"
-                );
-            }
         }
         let package_id = graph["packages"]
             .as_array()
@@ -1199,22 +1149,11 @@ fn test_readme_and_user_guide_examples_compile() {
             !profile.is_direct(),
             "local feature isolation for {profile:?}"
         );
-        let mut source_revisions = vec![
-            ("qubit-fs-local", root.to_path_buf()),
-            ("qubit-fs", sibling_root.join("rs-fs")),
-            ("qubit-local-files", candidate_root.clone()),
-        ];
-        if !profile.is_direct() {
-            source_revisions.push(("qubit-fs-registry", sibling_root.join("rs-fs-registry")));
-        }
-        if let Some(path) = &io_candidate_root {
-            source_revisions.push(("qubit-io", path.clone()));
-        }
-        if let Some(path) = &spi_candidate_root {
-            source_revisions.push(("qubit-spi", path.clone()));
-        }
-        let revisions = source_revisions
-            .into_iter()
+        let revisions = candidate_sources
+            .iter()
+            .copied()
+            .chain([("qubit-fs-local", Some(root))])
+            .filter_map(|(name, path)| path.map(|path| (name, path.to_path_buf())))
             .map(|(name, path)| format!("{name}={}", candidate_sha(&path)))
             .collect::<Vec<_>>()
             .join(",");
@@ -1319,7 +1258,7 @@ fn test_readme_and_user_guide_examples_compile() {
             assert_example_workspace_sentinels(workspace.path(), &temporary_root);
         }
     }
-    {
+    if let Some(candidate_manifest) = &candidate_manifest {
         let metadata = Command::new(env!("CARGO"))
             .args(["metadata", "--locked", "--all-features", "--format-version", "1"])
             .current_dir(root)
@@ -1339,7 +1278,7 @@ fn test_readme_and_user_guide_examples_compile() {
             .unwrap()["id"]
             .as_str()
             .unwrap();
-        validate_candidate_local_files_edge(&graph, fs_local_id, &candidate_manifest)
+        validate_candidate_local_files_edge(&graph, fs_local_id, candidate_manifest)
             .unwrap_or_else(|error| panic!("outer candidate identity: {error}"));
     }
 }
@@ -1570,10 +1509,6 @@ fn test_current_documentation_versions_and_signatures_follow_manifest() {
         assert!(
             text.contains(&format!("cargo add qubit-fs-registry@{registry_version}")),
             "{document} must declare the current registry requirement"
-        );
-        assert!(
-            text.contains("candidate") || text.contains("候选"),
-            "{document} must distinguish candidate validation from a published install"
         );
     }
     for document in ["README.md", "README.zh_CN.md"] {

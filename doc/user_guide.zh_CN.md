@@ -5,8 +5,8 @@
 ## 手册目标与读者
 
 本手册面向需要使用本地主机提供同步文件系统的 `qubit-fs` Rust 应用，覆盖当前
-`qubit-fs-local` 0.12 版本（包版本 `0.12`）：直接创建 host/rooted 门面，以及可选的
-registry provider。本版本集成 `qubit-fs` 0.4 与 `qubit-local-files` 0.6.0。
+`qubit-fs-local` 0.12.0 版本（包版本 `0.12.0`）：直接创建 host/rooted 门面，以及可选的
+registry provider。本版本集成 `qubit-fs` 0.5 与 `qubit-local-files` 0.6.0。
 
 ## 概念模型
 
@@ -36,19 +36,17 @@ canonical URI。
 ## 安装与最小配置
 
 ```bash
-cargo add qubit-fs@0.4 qubit-fs-local@0.12
+cargo add qubit-fs@0.5 qubit-fs-local@0.12
 ```
 
 如需 registry，请启用 feature，并在应用中添加 registry crate：
 
 ```bash
-cargo add qubit-fs-registry@0.8
+cargo add qubit-fs-registry@0.9
 cargo add qubit-fs-local@0.12 --features registry
 ```
 
-这些命令描述候选版本约束。crates.io 安装需要等待兼容的 `qubit-fs` 0.4、
-`qubit-local-files` 0.6 和 `qubit-fs-registry` 0.8 发布；当前验证使用已登记的候选 path
-依赖图。指南示例使用 `tempfile` 独占拥有测试目录；可通过
+指南示例使用 `Cargo.lock` 锁定的已发布依赖，并用 `tempfile` 独占测试目录。可通过
 `cargo add --dev tempfile@3.27` 添加测试依赖，普通 binary 则将它作为常规依赖。
 使用 `qubit-fs-local` 0.11 的客户端必须同时迁移 core 与 adapter，因为公开 core
 类型会跨越这条依赖边界。启用 registry 的客户端还应同步 registry crate。
@@ -352,7 +350,7 @@ root.close()?;
 保证多个尝试共用一个总预算。调整预算不能恢复 source 所有权不确定时的清理权限。需要隔离的任务
 应分别创建 control。
 
-writer 和临时会话的打开遵循 `qubit-fs` 0.4 的 `OpenFailure` 契约。如果临时资源创建已开始，
+writer 和临时会话的打开遵循 `qubit-fs` 0.5 的 `OpenFailure` 契约。如果临时资源创建已开始，
 随后创建失败且清理也失败，open failure 可以保留恢复会话。应保留该会话，先检查显式 cleanup
 错误，再决定是否重试。更多说明见[核心恢复指南](https://github.com/qubit-ltd/rs-fs/blob/main/doc/user_guide.zh_CN.md)。
 
@@ -422,7 +420,7 @@ provider，也不会让它进入后续 fallback。便捷的 `rooted` 构造函�
 该 selection 示例需要将 SPI crate 作为直接依赖安装：
 
 ```bash
-cargo add qubit-spi@0.14
+cargo add qubit-spi@0.15
 ```
 
 <!-- fs-local-example: selection -->

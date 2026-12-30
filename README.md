@@ -14,7 +14,7 @@ parsing and native-path conversion part of application code.
 
 This README documents `qubit-fs-local` 0.12 (package version `0.12`).
 
-This version uses `qubit-fs` 0.4 and `qubit-local-files` 0.6.0. Provider ceilings tighten resources
+This version uses `qubit-fs` 0.5 and `qubit-local-files` 0.6.0. Provider ceilings tighten resources
 without overriding request behavior. Writers request native `PreserveExisting`
 metadata behavior for staged replacement; first creation and append follow their
 own native behavior.
@@ -29,21 +29,19 @@ attach a separately shared, adjustable cleanup budget; see the
 ## Installation
 
 ```bash
-cargo add qubit-fs@0.4 qubit-fs-local@0.12
+cargo add qubit-fs@0.5 qubit-fs-local@0.12
 ```
 
 Enable registry integration only when registering the optional `file`
 provider with `qubit-fs-registry`:
 
 ```bash
-cargo add qubit-fs-registry@0.8
+cargo add qubit-fs-registry@0.9
 cargo add qubit-fs-local@0.12 --features registry
 ```
 
-These are the candidate version constraints. A crates.io install remains pending
-publication of the compatible `qubit-fs` 0.4, `qubit-local-files` 0.6, and
-`qubit-fs-registry` 0.8 releases; the current validation uses the registered
-candidate path graph. Clients on `qubit-fs-local` 0.11 must migrate the core
+The documentation examples use the published dependencies pinned in
+`Cargo.lock`. Clients on `qubit-fs-local` 0.11 must migrate the core
 and adapter together because public types cross that dependency boundary.
 
 ## Quick Start
