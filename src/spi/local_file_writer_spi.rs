@@ -22,6 +22,8 @@ use qubit_fs::spi::SpiWriteFailure;
 use qubit_fs::write::WriteAbortOutcome;
 use qubit_fs::write::WriteFailureState;
 use qubit_io::Output;
+use qubit_io::TransferError;
+use qubit_io::TransferProgress;
 use qubit_local_files as native_files;
 
 use super::error_mapper;
@@ -94,7 +96,7 @@ impl Output for LocalFileWriterSpi {
     ///
     /// # Errors
     ///
-    /// Returns an I/O error when the session is terminal or native output
+    /// Returns a transfer error when the session is terminal or native output
     /// fails.
     ///
     /// # Panics
@@ -106,8 +108,11 @@ impl Output for LocalFileWriterSpi {
     ///
     /// The caller must ensure that `index..index + count` is a valid range
     /// within `input`, as required by [`Output::write_unchecked`].
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> IoResult<usize> {
-        Output::write(self.writer_mut()?, &input[index..index + count])
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
+        let writer = self
+            .writer_mut()
+            .map_err(|error| TransferError::from_io(error, TransferProgress::Exact(0)))?;
+        Output::write(writer, &input[index..index + count])
     }
 
     /// Flushes buffered bytes through the active native writer.
@@ -118,10 +123,13 @@ impl Output for LocalFileWriterSpi {
     ///
     /// # Errors
     ///
-    /// Returns an I/O error when the session is terminal or the native flush
-    /// fails.
-    fn flush(&mut self) -> IoResult<()> {
-        Output::flush(self.writer_mut()?)
+    /// Returns a transfer error when the session is terminal or the native
+    /// flush fails.
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
+        let writer = self
+            .writer_mut()
+            .map_err(|error| TransferError::flush(error, TransferProgress::Exact(0)))?;
+        Output::flush(writer)
     }
 }
 

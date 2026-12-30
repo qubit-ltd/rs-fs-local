@@ -12,7 +12,7 @@ backend. Use it when the application needs the process host filesystem or one
 native directory retained as a rooted filesystem authority, without making URI
 parsing and native-path conversion part of application code.
 
-This README documents `qubit-fs-local` 0.12.0 (package version `0.12.0`).
+This README documents `qubit-fs-local` 0.12 (package version `0.12`).
 
 This version uses `qubit-fs` 0.4 and `qubit-local-files` 0.6.0. Provider ceilings tighten resources
 without overriding request behavior. Writers request native `PreserveExisting`

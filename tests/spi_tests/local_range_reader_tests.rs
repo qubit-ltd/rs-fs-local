@@ -128,7 +128,10 @@ fn test_local_range_preserves_native_seek_result() {
                 Err(native_error) => {
                     let error = read.expect_err("native read rejection must propagate");
                     assert_eq!(error.kind(), native_error.kind());
-                    assert_eq!(error.raw_os_error(), native_error.raw_os_error());
+                    assert_eq!(
+                        error.raw_io_error().and_then(std::io::Error::raw_os_error),
+                        native_error.raw_io_error().and_then(std::io::Error::raw_os_error),
+                    );
                 }
             }
         }

@@ -7,7 +7,6 @@
 // =============================================================================
 //! Random reads through one already-open native file handle.
 
-use std::io::Result;
 use std::io::Seek;
 use std::io::SeekFrom;
 
@@ -17,6 +16,8 @@ use qubit_fs::error::FsResult;
 use qubit_fs::path::Path;
 use qubit_fs::spi::RandomAccessReadSession;
 use qubit_io::Input;
+use qubit_io::TransferError;
+use qubit_io::TransferResult;
 use qubit_local_files as native_files;
 
 use super::error_mapper;
@@ -69,7 +70,7 @@ impl LocalRandomAccessReader {
     /// Returns a mapped filesystem error if seeking or reading fails.
     fn read_at_with<F>(&mut self, offset: u64, output: &mut [u8], read: F) -> FsResult<usize>
     where
-        F: FnOnce(&mut native_files::LocalFileReader, &mut [u8]) -> Result<usize>,
+        F: FnOnce(&mut native_files::LocalFileReader, &mut [u8]) -> TransferResult<usize>,
     {
         if output.is_empty() {
             return Ok(0);
@@ -77,7 +78,7 @@ impl LocalRandomAccessReader {
         self.reader
             .seek(SeekFrom::Start(offset))
             .map_err(|error| self.map_io(error))?;
-        read(&mut self.reader, output).map_err(|error| self.map_io(error))
+        read(&mut self.reader, output).map_err(|error| self.map_transfer(error))
     }
 
     /// Maps a standard I/O failure from a positioned read to the portable error
@@ -94,6 +95,23 @@ impl LocalRandomAccessReader {
             error,
         );
         error_mapper::map(native_error, FsOperation::Read, &self.path, None, &self.provider_id)
+    }
+
+    /// Maps a structured transfer failure while retaining its progress and
+    /// underlying I/O cause in the portable error source chain.
+    ///
+    /// # Parameters
+    ///
+    /// - `error`: Transfer failure produced by `qubit-io`.
+    fn map_transfer(&self, error: TransferError) -> FsError {
+        FsError::with_source(
+            error_mapper::io_kind(error.kind()),
+            FsOperation::Read,
+            "local filesystem operation failed",
+            error,
+        )
+        .with_path(self.path.clone())
+        .with_provider(&self.provider_id)
     }
 }
 
@@ -126,6 +144,8 @@ mod tests {
     use qubit_fs::error::FsOperation;
     use qubit_fs::path::Path;
     use qubit_fs::spi::RandomAccessReadSession;
+    use qubit_io::TransferError;
+    use qubit_io::TransferProgress;
     use qubit_local_files as native_files;
 
     use super::LocalRandomAccessReader;
@@ -182,7 +202,10 @@ mod tests {
         let error = session
             .read_at_with(0, &mut [0; 1], |_, _| {
                 invoked = true;
-                Err(std::io::Error::other("injected read failure"))
+                Err(TransferError::from_io(
+                    std::io::Error::other("injected read failure"),
+                    TransferProgress::Exact(0),
+                ))
             })
             .expect_err("injected read must fail");
         assert!(invoked, "seek must reach the injected read step");
@@ -195,6 +218,20 @@ mod tests {
                 .source()
                 .is_some_and(|source| source.to_string().contains("injected read failure")),
             "native error source must retain the injected read message",
+        );
+        let mut source = error.source();
+        let mut structured_transfer_error = None;
+        while let Some(cause) = source {
+            if let Some(transfer_error) = cause.downcast_ref::<TransferError>() {
+                structured_transfer_error = Some(transfer_error);
+                break;
+            }
+            source = cause.source();
+        }
+        assert_eq!(
+            Some(TransferProgress::Exact(0)),
+            structured_transfer_error.map(TransferError::progress),
+            "native error source must retain structured transfer progress",
         );
 
         let mut output = [0; 2];

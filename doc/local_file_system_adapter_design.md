@@ -1,6 +1,6 @@
 # Qubit FS Local Adapter Design
 
-> Approved target design for `qubit-fs-local` 0.12.0 (package version `0.12.0`), reviewed against the public
+> Approved target design for `qubit-fs-local` 0.12 (package version `0.12`), reviewed against the public
 > `qubit-fs` 0.4 and `qubit-local-files` 0.6.0 boundaries. Implementation and regression
 > tests converge on the contracts below.
 >
@@ -404,7 +404,7 @@ known.
 
 ## 11. Async boundary
 
-Version 0.12.0 implements synchronous `FileSystemSpi` only: no
+Version 0.12 implements synchronous `FileSystemSpi` only: no
 `AsyncFileSystemSpi`, boxed futures, runtime tasks, or automatic async registry
 provider around blocking I/O. Async copy is verified by providers implementing
 the async SPI.

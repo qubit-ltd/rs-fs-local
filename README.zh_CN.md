@@ -11,7 +11,7 @@
 主机文件系统，或希望把一个原生目录固定为 rooted 文件系统的 authority，同时不想在业务代码中
 重复处理 URI 解析和原生路径转换时，可以使用本 crate。
 
-本文档适用于 `qubit-fs-local` 0.12.0（包版本 `0.12.0`）。
+本文档适用于 `qubit-fs-local` 0.12（包版本 `0.12`）。
 
 本版本使用 `qubit-fs` 0.4 和 `qubit-local-files` 0.6.0。provider 上限只收紧资源预算，不改变请求行为。
 writer 在暂存替换时请求原生 `PreserveExisting` 元数据策略；首次创建和追加则遵循各自的原生行为。

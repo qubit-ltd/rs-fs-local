@@ -300,7 +300,7 @@ fn native_kind(kind: native_files::error::LocalFileErrorKind) -> FsErrorKind {
 /// # Returns
 ///
 /// The closest portable filesystem error category.
-fn io_kind(kind: std::io::ErrorKind) -> FsErrorKind {
+pub(crate) fn io_kind(kind: std::io::ErrorKind) -> FsErrorKind {
     match kind {
         std::io::ErrorKind::NotFound => FsErrorKind::NotFound,
         std::io::ErrorKind::AlreadyExists => FsErrorKind::AlreadyExists,
