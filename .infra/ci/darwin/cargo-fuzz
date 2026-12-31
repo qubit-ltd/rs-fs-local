@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="${RS_FS_LOCAL_CARGO_FUZZ_PATH:?missing original PATH}"
+case "${2:-}" in
+    build|run) ;;
+    *) exec cargo-fuzz "$@" ;;
+esac
+
+shim_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+ignorelist="$shim_dir/asan-ignorelist.txt"
+if [[ "$ignorelist" == *[[:space:]]* ]]; then
+    # cargo-fuzz forwards RUSTFLAGS as a whitespace-delimited string.
+    temp_ignorelist=$(mktemp /tmp/rs-fs-local-asan.XXXXXX)
+    trap 'rm -f -- "$temp_ignorelist"' EXIT
+    cp "$ignorelist" "$temp_ignorelist"
+    RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Zsanitizer-ignorelist=$temp_ignorelist" cargo-fuzz "$@"
+else
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Zsanitizer-ignorelist=$ignorelist"
+    exec cargo-fuzz "$@"
+fi

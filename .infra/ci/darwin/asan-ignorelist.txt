@@ -1,0 +1,3 @@
+# ASan redzones would split the Mach-O initializer pointer array emitted by inventory.
+[address]
+global:*::__CTOR
