@@ -17,9 +17,11 @@ use qubit_fs::directory::DeleteOptions;
 use qubit_fs::directory::ListOptions;
 use qubit_fs::directory::ListScope;
 use qubit_fs::error::FsEffectState;
+use qubit_fs::error::FsError;
 use qubit_fs::error::FsErrorKind;
 use qubit_fs::error::FsOperation;
 use qubit_fs::path::Path;
+use qubit_fs::read::ReadOptions;
 use qubit_fs::rename::RenameFailureState;
 use qubit_fs::rename::RenameOptions;
 #[cfg(windows)]
@@ -36,6 +38,69 @@ use qubit_local_files::error::LocalFileErrorKind;
 use qubit_local_files::error::LocalFileOperation;
 use qubit_local_files::outcome::LocalCopyFailure;
 use qubit_local_files::test_support::install_test_fault;
+
+#[test]
+fn test_reader_open_rejects_encoded_separator_with_request_context() {
+    let root = tempfile::tempdir().expect("fixture root should exist");
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).expect("fixture parent should exist");
+    std::fs::write(parent.join("file"), b"payload").expect("fixture file should exist");
+    let filesystem = LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded())
+        .expect("rooted filesystem should construct");
+    let requested = path("/parent%2Ffile");
+
+    let streaming_error = filesystem
+        .open_reader(&requested, ReadOptions::default())
+        .expect_err("streaming reader must reject an encoded separator");
+    let random_access_error = filesystem
+        .open_random_access_reader(&requested, ReadOptions::default())
+        .expect_err("random-access reader must reject an encoded separator");
+
+    for error in [streaming_error, random_access_error] {
+        assert_encoded_separator_error(&error, FsOperation::OpenReader, &requested);
+    }
+}
+
+#[test]
+fn test_delete_rejects_encoded_separator_and_preserves_native_entries() {
+    let root = tempfile::tempdir().expect("fixture root should exist");
+    let parent = root.path().join("parent");
+    let file = parent.join("file");
+    let directory = parent.join("directory");
+    std::fs::create_dir_all(&directory).expect("fixture directory should exist");
+    std::fs::write(&file, b"payload").expect("fixture file should exist");
+    let filesystem = LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded())
+        .expect("rooted filesystem should construct");
+    let requested_file = path("/parent%2Ffile");
+    let requested_directory = path("/parent%2Fdirectory");
+
+    let file_error = filesystem
+        .delete_file(&requested_file, DeleteOptions::default())
+        .expect_err("file deletion must reject an encoded separator");
+    let directory_error = filesystem
+        .delete_directory(&requested_directory, DeleteOptions::default())
+        .expect_err("directory deletion must reject an encoded separator");
+
+    assert_encoded_separator_error(&file_error, FsOperation::Delete, &requested_file);
+    assert_encoded_separator_error(&directory_error, FsOperation::Delete, &requested_directory);
+    assert_eq!(std::fs::read(file).expect("fixture file must survive"), b"payload");
+    assert!(directory.is_dir(), "fixture directory must survive");
+}
+
+fn assert_encoded_separator_error(error: &FsError, operation: FsOperation, requested: &Path) {
+    assert_eq!(FsErrorKind::InvalidPath, error.kind());
+    assert_eq!(operation, error.operation());
+    assert_eq!(Some(requested), error.path());
+    assert_eq!(Some("local-file"), error.provider());
+    assert_eq!(Some(FsEffectState::Unchanged), error.effect_state());
+    assert!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<LocalFileError>())
+            .is_some(),
+        "the native path conversion error must remain attached: {error}"
+    );
+}
 
 #[test]
 fn test_publication_incomplete_retains_partial_effect_and_native_source() {
