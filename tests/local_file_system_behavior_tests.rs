@@ -701,13 +701,14 @@ fn test_symlink_portable_metadata_requirement_fails_before_target_mutation() {
 fn test_symlink_skip_with_portable_metadata_preserves_existing_destination() {
     for rooted in [false, true] {
         let root = tempdir().expect("copy fixture root");
-        let source = root.path().join("source-link");
-        let target = root.path().join("target");
+        let root_path = fs::canonicalize(root.path()).expect("copy fixture must avoid ambient parent aliases");
+        let source = root_path.join("source-link");
+        let target = root_path.join("target");
         symlink("referent", &source).expect("source symlink");
         fs::write(&target, b"existing destination").expect("different-identity destination");
         let (filesystem, logical_source, logical_target) = if rooted {
             (
-                LocalFileSystems::rooted(root.path(), LocalResourcePolicy::unbounded()).expect("Rooted filesystem"),
+                LocalFileSystems::rooted(&root_path, LocalResourcePolicy::unbounded()).expect("Rooted filesystem"),
                 Path::parse("/source-link").expect("relative source"),
                 Path::parse("/target").expect("relative target"),
             )
