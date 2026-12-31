@@ -1,6 +1,6 @@
 [package]
 name = "qubit-fs-local"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
@@ -53,13 +53,13 @@ name = "local_filesystem_facade"
 harness = false
 
 [dependencies]
-qubit-spi = { version = "^0.15", optional = true }
+qubit-spi = { version = "^0.16", optional = true }
 qubit-io = "^0.21"
 qubit-atomic = { version = "^0.19" }
-qubit-local-files = { version = "^0.6" }
-qubit-fs = { version = "^0.5", default-features = false }
-qubit-fs-registry = { version = "^0.9", optional = true }
-qubit-redact = { version = "^0.12", optional = true }
+qubit-local-files = { version = "^0.7" }
+qubit-fs = { version = "^0.6", default-features = false }
+qubit-fs-registry = { version = "^0.10", optional = true }
+qubit-redact = { version = "^0.13", optional = true }
 
 [features]
 default = []
@@ -78,8 +78,8 @@ serde_json = "^1.0"
 criterion = "^0.8"
 tempfile = "^3.27"
 
-qubit-fs-testkit = "^0.10"
-qubit-local-files = { version = "^0.6", features = ["test-support"] }
+qubit-fs-testkit = "^0.11"
+qubit-local-files = { version = "^0.7", features = ["test-support"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage)'] }

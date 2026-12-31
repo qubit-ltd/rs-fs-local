@@ -485,7 +485,8 @@ fn test_direct_profile_does_not_inject_registry_or_spi() {
 fn test_selection_profile_requires_spi_install_command() {
     let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let requirement = dependency_requirement(&manifest, "qubit-spi");
-    assert!(validate_selection_install("cargo add qubit-spi@0.15", &requirement).is_ok());
+    let expected_command = format!("cargo add qubit-spi@{}", requirement.trim_start_matches('^'));
+    assert!(validate_selection_install(&expected_command, &requirement).is_ok());
     assert!(validate_selection_install("cargo add qubit-fs-local@0.11", &requirement).is_err());
     for document in ["doc/user_guide.md", "doc/user_guide.zh_CN.md"] {
         let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(document)).unwrap();
@@ -1493,12 +1494,14 @@ fn test_current_documentation_versions_and_signatures_follow_manifest() {
         let text = fs::read_to_string(root.join(document)).expect("installation docs should be readable");
         assert!(
             text.contains(&format!(
-                "cargo add qubit-fs@{core_version} qubit-fs-local@{local_version}"
+                "cargo add qubit-fs@{core_version} qubit-fs-local@^{local_version}"
             )),
             "{document} core and adapter install command must use matching candidate versions"
         );
         assert!(
-            text.contains(&format!("cargo add qubit-fs-local@{local_version} --features registry")),
+            text.contains(&format!(
+                "cargo add qubit-fs-local@^{local_version} --features registry"
+            )),
             "{document} registry command must use the current adapter version"
         );
         assert!(

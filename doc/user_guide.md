@@ -6,9 +6,9 @@
 
 This guide is for Rust applications using `qubit-fs` that need a synchronous
 filesystem backed by the local host. It covers the current `qubit-fs-local`
-0.12.0 release: direct host/rooted facades and the optional registry provider
-(package version `0.12.0`). This release integrates `qubit-fs` 0.5 and
-`qubit-local-files` 0.6.0.
+0.13 release: direct host/rooted facades and the optional registry provider
+(package version `0.13`). This release integrates `qubit-fs` 0.6 and
+`qubit-local-files` 0.7.
 
 ## Conceptual Model
 
@@ -42,15 +42,15 @@ uses a temporary project-local root so it does not require elevated access.
 ## Installation and Minimal Configuration
 
 ```bash
-cargo add qubit-fs@0.5 qubit-fs-local@0.12
+cargo add qubit-fs@0.6 qubit-fs-local@^0.13
 ```
 
 For registry use, enable the feature and add the registry crate in the
 application:
 
 ```bash
-cargo add qubit-fs-registry@0.9
-cargo add qubit-fs-local@0.12 --features registry
+cargo add qubit-fs-registry@0.10
+cargo add qubit-fs-local@^0.13 --features registry
 ```
 
 Runnable guide examples use the published dependencies pinned in
@@ -498,7 +498,7 @@ retaining separate native authorities and identities:
 Install the SPI crate as a direct dependency for this selection example:
 
 ```bash
-cargo add qubit-spi@0.15
+cargo add qubit-spi@0.16
 ```
 
 <!-- fs-local-example: selection -->

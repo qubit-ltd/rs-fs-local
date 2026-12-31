@@ -5,8 +5,8 @@
 ## 手册目标与读者
 
 本手册面向需要使用本地主机提供同步文件系统的 `qubit-fs` Rust 应用，覆盖当前
-`qubit-fs-local` 0.12.0 版本（包版本 `0.12.0`）：直接创建 host/rooted 门面，以及可选的
-registry provider。本版本集成 `qubit-fs` 0.5 与 `qubit-local-files` 0.6.0。
+`qubit-fs-local` 0.13 版本（包版本 `0.13`）：直接创建 host/rooted 门面，以及可选的
+registry provider。本版本集成 `qubit-fs` 0.6 与 `qubit-local-files` 0.7。
 
 ## 概念模型
 
@@ -36,14 +36,14 @@ canonical URI。
 ## 安装与最小配置
 
 ```bash
-cargo add qubit-fs@0.5 qubit-fs-local@0.12
+cargo add qubit-fs@0.6 qubit-fs-local@^0.13
 ```
 
 如需 registry，请启用 feature，并在应用中添加 registry crate：
 
 ```bash
-cargo add qubit-fs-registry@0.9
-cargo add qubit-fs-local@0.12 --features registry
+cargo add qubit-fs-registry@0.10
+cargo add qubit-fs-local@^0.13 --features registry
 ```
 
 指南示例使用 `Cargo.lock` 锁定的已发布依赖，并用 `tempfile` 独占测试目录。可通过
@@ -420,7 +420,7 @@ provider，也不会让它进入后续 fallback。便捷的 `rooted` 构造函�
 该 selection 示例需要将 SPI crate 作为直接依赖安装：
 
 ```bash
-cargo add qubit-spi@0.15
+cargo add qubit-spi@0.16
 ```
 
 <!-- fs-local-example: selection -->

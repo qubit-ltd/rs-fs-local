@@ -12,9 +12,9 @@ backend. Use it when the application needs the process host filesystem or one
 native directory retained as a rooted filesystem authority, without making URI
 parsing and native-path conversion part of application code.
 
-This README documents `qubit-fs-local` 0.12 (package version `0.12`).
+This README documents `qubit-fs-local` 0.13 (package version `0.13`).
 
-This version uses `qubit-fs` 0.5 and `qubit-local-files` 0.6.0. Provider ceilings tighten resources
+This version uses `qubit-fs` 0.6 and `qubit-local-files` 0.7. Provider ceilings tighten resources
 without overriding request behavior. Writers request native `PreserveExisting`
 metadata behavior for staged replacement; first creation and append follow their
 own native behavior.
@@ -29,15 +29,15 @@ attach a separately shared, adjustable cleanup budget; see the
 ## Installation
 
 ```bash
-cargo add qubit-fs@0.5 qubit-fs-local@0.12
+cargo add qubit-fs@0.6 qubit-fs-local@^0.13
 ```
 
 Enable registry integration only when registering the optional `file`
 provider with `qubit-fs-registry`:
 
 ```bash
-cargo add qubit-fs-registry@0.9
-cargo add qubit-fs-local@0.12 --features registry
+cargo add qubit-fs-registry@0.10
+cargo add qubit-fs-local@^0.13 --features registry
 ```
 
 The documentation examples use the published dependencies pinned in
