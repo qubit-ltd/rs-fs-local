@@ -802,8 +802,8 @@ fn test_readme_and_user_guide_examples_compile() {
     };
     let filesystem_candidate_root = declared_root("qubit-fs");
     let registry_candidate_root = declared_root("qubit-fs-registry");
-    let candidate_root = candidate_source_root("QUBIT_LOCAL_FILES_CANDIDATE_MANIFEST")
-        .or_else(|| declared_root("qubit-local-files"));
+    let candidate_root =
+        candidate_source_root("QUBIT_LOCAL_FILES_CANDIDATE_MANIFEST").or_else(|| declared_root("qubit-local-files"));
     let candidate_manifest = candidate_root.as_ref().map(|path| path.join("Cargo.toml"));
     let tempfile_requirement = package["dev-dependencies"]["tempfile"]
         .as_str()
@@ -943,12 +943,7 @@ fn test_readme_and_user_guide_examples_compile() {
         );
         let normalized_graph: serde_json::Value =
             serde_json::from_slice(&normalized.stdout).expect("parse normalized dependency graph");
-        validate_candidate_lock_graph(
-            root,
-            &normalized_graph,
-            profile,
-            &candidate_sources,
-        );
+        validate_candidate_lock_graph(root, &normalized_graph, profile, &candidate_sources);
         let metadata = Command::new(env!("CARGO"))
             .args(["metadata", "--locked", "--format-version", "1"])
             .current_dir(workspace.path())
@@ -1230,8 +1225,8 @@ fn test_readme_and_user_guide_examples_compile() {
                 format!("fn main() -> Result<(), Box<dyn std::error::Error>> {{\n{readme_example}\n}}\n")
             };
             let injected = source.replace(
-                "drop(file_system);\nroot.close()?;",
-                "return Err(\"injected owned-example failure\".into());",
+                "drop(file_system);\nroot.close()?;\n    Ok(())",
+                "    Err(\"injected owned-example failure\".into())",
             );
             assert_ne!(source, injected, "failure probe must run before explicit cleanup");
             fs::write(bin.join("doc_ownership_failure.rs"), injected).expect("failure probe source");
