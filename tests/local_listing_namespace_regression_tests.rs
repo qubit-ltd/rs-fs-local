@@ -25,8 +25,7 @@ fn test_windows_host_and_rooted_listing_root_boundaries() {
     let host = LocalFileSystems::host(LocalResourcePolicy::standard()).expect("host");
     let error = host
         .list(&ListScope::Path(Path::root()), ListOptions::default())
-        .err()
-        .expect("Windows Host has no global root");
+        .expect_err("Windows Host has no global root");
     assert_eq!(FsErrorKind::InvalidPath, error.kind());
 
     let native = fixture.path();

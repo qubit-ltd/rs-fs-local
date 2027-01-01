@@ -992,6 +992,7 @@ mod tests {
     use qubit_local_files::options::LocalPersistOptions;
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTempFileOptions;
+    #[cfg(unix)]
     use qubit_local_files::outcome::LocalPersistFailureState;
     use qubit_local_files::outcome::LocalPersistStage;
     use qubit_local_files::outcome::LocalTempSourceState;
